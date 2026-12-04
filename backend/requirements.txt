@@ -1,4 +1,7 @@
 fastapi==0.162.2
+# FastAPI 0.162 usa la firma posicional de opentelemetry._logs.get_logger,
+# eliminada en 1.46.0; se fija 1.45.3 para evitar el TypeError en cada petición.
+opentelemetry-api==1.45.3
 uvicorn==0.54.0
 httpx==0.28.1
 argon2-cffi==25.1.0

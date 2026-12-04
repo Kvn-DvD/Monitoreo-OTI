@@ -91,6 +91,8 @@ services:
     logging: *bounded-logs
   telegraf:
     image: telegraf:1.40.3
+    # Mismo UID que la app: /var/lib/oti-app-data/telegraf.d es 0700 y solo su dueño puede leerlo.
+    user: "10001:10001"
     command: ["telegraf","--config","/etc/telegraf/telegraf.conf","--config-directory","/var/lib/oti-app-data/telegraf.d","--watch-config","poll","--watch-interval","10s"]
     environment:
       OTI_METRICS_LISTEN: :9273

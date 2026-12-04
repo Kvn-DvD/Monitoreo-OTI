@@ -48,7 +48,7 @@ Para la VM Ubuntu se necesitarán redes autorizadas, HTTPS, credenciales, SMTP/W
 
 ## Docker y traslado
 
-La instalación se comprobó en contenedores Linux. ACTUALIZAR_DOCKER.cmd guarda antes una copia de los datos y RESPALDAR_DOCKER.cmd permite crear nuevas copias. La dirección pública y la conservación de métricas se configuran fuera del código de la interfaz.
+La instalación se comprobó en contenedores Linux. `python scripts/docker_ops.py actualizar` guarda antes una copia de los datos y `python scripts/docker_ops.py respaldo` permite crear nuevas copias. La dirección pública y la conservación de métricas se configuran fuera del código de la interfaz.
 
 El procedimiento para trasladar las fuentes y restaurar los cuatro volúmenes está en [la guía Ubuntu](../deploy/ubuntu/README.md). La copia privada contiene claves y se debe transportar por separado del ZIP de fuentes.
 

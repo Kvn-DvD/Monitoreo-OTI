@@ -4,15 +4,17 @@ El sistema conserva la aplicación, Telegraf, Prometheus y Grafana en contenedor
 
 ## 1. Dejar actualizada la laptop
 
-Con Docker Desktop en marcha, ejecutar **ACTUALIZAR_DOCKER.cmd**. El proceso construye las imágenes, pausa los servicios, copia sus cuatro volúmenes y los inicia con la nueva versión. No borra los volúmenes. El resultado de la comprobación se guarda en evidencias/v2-docker-validacion.json.
+Con Docker Desktop en marcha, ejecutar `python scripts/docker_ops.py actualizar`. El proceso construye las imágenes, pausa los servicios, copia sus cuatro volúmenes de datos y los inicia con la nueva versión. No borra los volúmenes. El resultado de la comprobación se guarda en evidencias/v2-docker-validacion.json.
 
-En Windows, el progreso también se guarda en **.runtime/v2/actualizacion-docker.log**. Si la ventana indica un error, revisar las últimas líneas de ese archivo. Cada ejecución reemplaza el registro del intento anterior y conserva el código de resultado del actualizador.
+El progreso se escribe en la terminal y, si algo falla, en las últimas líneas del error. Cada ejecución reemplaza el registro del intento anterior y conserva el código de resultado del actualizador.
 
-Para crear otra copia sin actualizar, usar **RESPALDAR_DOCKER.cmd**. Al terminar se reanudan los servicios que estaban funcionando.
+Para crear otra copia sin actualizar, usar `python scripts/docker_ops.py respaldo`. Al terminar se reanudan los servicios que estaban funcionando.
 
 Las copias quedan en **.runtime/v2/backups/FECHA_UTC/**. Cada carpeta completa contiene manifest.json, cuatro archivos de datos y una subcarpeta private con los archivos de acceso necesarios. Se guardan usuarios, preferencias, alertas, paneles, métricas y buzón.
 
 **La copia contiene inventario, credenciales cifradas y claves privadas. No publicarla ni mezclarla con el ZIP compartible de fuentes.** La restauración debe conservar `oti.sqlite3`, `equipment.key` y `notification.key` del mismo conjunto; sin esas claves las credenciales guardadas no se pueden recuperar. Los hashes permiten comprobar que los archivos llegaron completos; no sustituyen el traslado por un medio privado autorizado.
+
+Los volúmenes `evolution-db-data` y `evolution-instances` (sesión de WhatsApp) no forman parte de la copia de `docker_ops.py`: tras restaurar en otra VM hay que volver a vincular la instancia escaneando el código QR de Evolution API.
 
 ## 2. Preparar la VM
 
@@ -33,7 +35,7 @@ Después de restaurar:
     python3 scripts/docker_ops.py preparar
     python3 scripts/docker_ops.py iniciar
 
-La comprobación debe indicar cinco servicios en marcha y aplicación lista. También aparece un servicio initialize terminado correctamente; solo prepara los permisos y la semilla inicial. El servidor web se ejecuta como usuario sin privilegios.
+La comprobación debe indicar siete servicios en marcha y aplicación lista (app, demo, telegraf, prometheus, grafana, evolution-db y evolution-api). También aparece un servicio initialize terminado correctamente; solo prepara los permisos y la semilla inicial. El servidor web se ejecuta como usuario sin privilegios.
 
 Los archivos de datos conservan sus propietarios de Linux. La preparación inicial puede leer las claves privadas y deja una semilla temporal para el servidor; esa semilla se elimina al iniciar. Las claves originales del administrador permanecen en el directorio privado del proyecto.
 

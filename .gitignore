@@ -4,6 +4,8 @@ data/
 logs/
 *.log
 .env
+.env.*
+!.env.example
 __pycache__/
 *.pyc
 node_modules/
@@ -15,6 +17,7 @@ frontend/.vite/
 *.sqlite
 *.sqlite3
 *.local
+deploy/ubuntu/.env
 evidencias/*.png
 evidencias/*.jpg
 evidencias/*.json
