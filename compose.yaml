@@ -91,7 +91,7 @@ services:
     logging: *bounded-logs
   telegraf:
     image: telegraf:1.40.3
-    command: ["telegraf","--config","/etc/telegraf/telegraf.conf","--config-directory","/var/lib/oti-app-data/telegraf.d","--watch-config"]
+    command: ["telegraf","--config","/etc/telegraf/telegraf.conf","--config-directory","/var/lib/oti-app-data/telegraf.d","--watch-config","poll","--watch-interval","10s"]
     environment:
       OTI_METRICS_LISTEN: :9273
     volumes:
@@ -157,6 +157,22 @@ services:
     depends_on: [prometheus, demo]
     restart: unless-stopped
     logging: *bounded-logs
+  evolution-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: ${OTI_EVOLUTION_DB_PASSWORD:-evolution}
+      POSTGRES_DB: evolution
+    volumes:
+      - evolution-db-data:/var/lib/postgresql/data
+    networks: [oti-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evolution -d evolution"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging: *bounded-logs
   evolution-api:
     image: evoapicloud/evolution-api:latest
     environment:
@@ -164,11 +180,16 @@ services:
       AUTHENTICATION_API_KEY: ${OTI_WHATSAPP_API_TOKEN:-oti-evolution-secret-token}
       AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: "true"
       CACHE_LOCAL_ENABLED: "true"
-      DATABASE_ENABLED: "false"
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:${OTI_EVOLUTION_DB_PASSWORD:-evolution}@evolution-db:5432/evolution?schema=public
+      DATABASE_URL: postgresql://evolution:${OTI_EVOLUTION_DB_PASSWORD:-evolution}@evolution-db:5432/evolution?schema=public
       TZ: ${OTI_TIMEZONE:-America/Lima}
     volumes:
       - evolution-instances:/evolution/instances
     networks: [oti-net]
+    depends_on:
+      evolution-db: {condition: service_healthy}
     restart: unless-stopped
     logging: *bounded-logs
 networks:
@@ -181,4 +202,5 @@ volumes:
   demo-data:
   prometheus-data:
   grafana-data:
+  evolution-db-data:
   evolution-instances:
