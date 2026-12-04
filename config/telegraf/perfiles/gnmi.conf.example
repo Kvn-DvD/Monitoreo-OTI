@@ -1,0 +1,22 @@
+# EJEMPLO DESACTIVADO. No se presume soporte por marca o familia.
+# Validar Capabilities, modelo YANG, rutas, codificación, firmware y TLS.
+[[inputs.gnmi]]
+  addresses = ["${OTI_GNMI_ADDRESS}"]
+  username = "${OTI_GNMI_USER}"
+  password = "${OTI_GNMI_PASSWORD}"
+  enable_tls = true
+  insecure_skip_verify = false
+  tls_ca = "${OTI_GNMI_CA_FILE}"
+  encoding = "json_ietf"
+  [inputs.gnmi.tags]
+    device_id = "${OTI_DEVICE_ID}"
+    mode = "real"
+  [[inputs.gnmi.subscription]]
+    name = "interfaces"
+    origin = "openconfig"
+    path = "/interfaces/interface/state/counters"
+    subscription_mode = "sample"
+    sample_interval = "10s"
+
+# Ruta ilustrativa, pendiente de comprobación en cada equipo.
+# Normalizar nombres, unidades y etiquetas antes de mezclar familias.

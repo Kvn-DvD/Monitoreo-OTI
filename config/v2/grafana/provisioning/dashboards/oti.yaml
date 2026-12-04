@@ -1,0 +1,17 @@
+{
+  "apiVersion": 1,
+  "providers": [
+    {
+      "name": "oti-v2",
+      "orgId": 1,
+      "folder": "OTI · Gráficos integrados",
+      "type": "file",
+      "disableDeletion": true,
+      "allowUiUpdates": false,
+      "updateIntervalSeconds": 10,
+      "options": {
+        "path": "${OTI_DASHBOARDS_DIR}"
+      }
+    }
+  ]
+}

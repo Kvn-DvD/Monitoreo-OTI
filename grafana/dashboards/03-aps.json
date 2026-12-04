@@ -1,0 +1,713 @@
+{
+  "uid": "oti-aps",
+  "title": "Puntos Wi-Fi · DEMO",
+  "description": "Versión de desarrollo OTI/UNSM. Métricas simuladas; no representa el estado real de la universidad.",
+  "tags": [
+    "OTI",
+    "DEMO",
+    "Ciudad Universitaria"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m"
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "facultad",
+        "label": "Facultad / zona demo",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "oti-prometheus"
+        },
+        "definition": "label_values(oti_device_reachable{mode=\"demo\"}, faculty)",
+        "query": {
+          "query": "label_values(oti_device_reachable{mode=\"demo\"}, faculty)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "Todas",
+          "value": "$__all"
+        },
+        "options": []
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "Inicio",
+      "type": "link",
+      "url": "/d/oti-campus/ciudad-universitaria?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Switches",
+      "type": "link",
+      "url": "/d/oti-switches/switches?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Puntos Wi-Fi",
+      "type": "link",
+      "url": "/d/oti-aps/puntos-wifi?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Detalle de equipo",
+      "type": "link",
+      "url": "/d/oti-equipo/equipo?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Alertas",
+      "type": "link",
+      "url": "/d/oti-alertas/alertas?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Arquitectura",
+      "type": "link",
+      "url": "/d/oti-arquitectura/arquitectura?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Probar escenarios y correo",
+      "type": "link",
+      "url": "http://127.0.0.1:8765/",
+      "targetBlank": true,
+      "icon": "external link"
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "",
+      "type": "text",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 7
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "## Puntos Wi-Fi\n**UNSM · Oficina de Tecnologías de la Información**  /  Ciudad Universitaria\n\nIdentificación y estado de los AP, independientemente del nombre de la red Wi-Fi.\n\n🟠 **DEMOSTRACIÓN LOCAL · Todas las métricas y ubicaciones de los ocho equipos son simuladas.**\n\n[Inicio](/d/oti-campus/ciudad-universitaria?refresh=5s&kiosk) · [Switches](/d/oti-switches/switches?refresh=5s&kiosk) · [Puntos Wi-Fi](/d/oti-aps/puntos-wifi?refresh=5s&kiosk) · [Detalle de equipo](/d/oti-equipo/equipo?refresh=5s&kiosk) · [Alertas](/d/oti-alertas/alertas?refresh=5s&kiosk) · [Arquitectura](/d/oti-arquitectura/arquitectura?refresh=5s&kiosk)"
+      }
+    },
+    {
+      "id": 2,
+      "title": "AP de demostración",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 8,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "oti-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#2563EB"
+          },
+          "noValue": "Sin datos",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "oti-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "count(oti_device_reachable{mode=\"demo\",faculty=~\"$facultad\",role=\"AP\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{device}}",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "AP disponibles",
+      "type": "stat",
+      "gridPos": {
+        "x": 8,
+        "y": 7,
+        "w": 8,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "oti-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#16A34A"
+          },
+          "noValue": "Sin datos",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "oti-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(oti_device_reachable{mode=\"demo\",faculty=~\"$facultad\",role=\"AP\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{device}}",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Clientes simulados",
+      "type": "stat",
+      "gridPos": {
+        "x": 16,
+        "y": 7,
+        "w": 8,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "oti-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#0F766E"
+          },
+          "noValue": "Sin datos",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "oti-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(oti_device_clients{mode=\"demo\",faculty=~\"$facultad\",role=\"AP\"})",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{device}}",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "AP por zona y marca de demostración",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "oti-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "noValue": "Sin datos",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          },
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "inspect": false
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Sin respuesta",
+                  "color": "#DC2626"
+                },
+                "1": {
+                  "text": "Disponible",
+                  "color": "#16A34A"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Estado"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 145
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Equipo"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 260
+              },
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Ver detalle",
+                    "url": "/d/oti-equipo/equipo?var-equipo=${__data.fields.device_id}&kiosk",
+                    "targetBlank": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "device_id"
+            },
+            "properties": [
+              {
+                "id": "custom.hidden",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "md",
+        "footer": {
+          "show": false
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "oti-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "oti_device_reachable{mode=\"demo\",faculty=~\"$facultad\",role=\"AP\"}",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{device}}",
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields",
+          "options": {
+            "mode": "columns"
+          }
+        },
+        {
+          "id": "renameByRegex",
+          "options": {
+            "regex": "^(Value(?: #A)?|oti_device_reachable)$",
+            "renamePattern": "Estado"
+          }
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "instance": true,
+              "job": true,
+              "mode": true,
+              "__name__": true
+            },
+            "indexByName": {
+              "device": 0,
+              "faculty": 1,
+              "role": 2,
+              "vendor": 3,
+              "Estado": 4,
+              "device_id": 5
+            },
+            "renameByName": {
+              "device": "Equipo",
+              "faculty": "Facultad / zona demo",
+              "role": "Tipo",
+              "vendor": "Marca"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Clientes por AP · datos simulados",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "oti-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "noValue": "Sin datos",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisBorderShow": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "oti-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "oti_device_clients{mode=\"demo\",faculty=~\"$facultad\",role=\"AP\"}",
+          "refId": "A",
+          "instant": false,
+          "range": true,
+          "legendFormat": "{{device}}",
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "CPU disponible en la demostración",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 19,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "oti-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "noValue": "Sin datos",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisBorderShow": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "oti-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "oti_device_cpu_percent{mode=\"demo\",faculty=~\"$facultad\",role=\"AP\"}",
+          "refId": "A",
+          "instant": false,
+          "range": true,
+          "legendFormat": "{{device}}",
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Identificación pendiente de campo",
+      "type": "text",
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 24,
+        "h": 5
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Cada AP tendrá un identificador propio. **ALUMNOS** o **ADMINISTRATIVOS** son nombres de redes Wi-Fi y no identifican por sí solos un AP físico.\n\nEn el inventario recibido hay **67 registros del controlador Cisco**. Los otros registros no se suman automáticamente. Se debe confirmar fabricante, modelo, controlador, ambiente y puerto de conexión. Las zonas mostradas aquí son ilustrativas."
+      }
+    }
+  ]
+}

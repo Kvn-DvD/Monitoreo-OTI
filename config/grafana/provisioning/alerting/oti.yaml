@@ -1,0 +1,470 @@
+{
+  "apiVersion": 1,
+  "groups": [
+    {
+      "orgId": 1,
+      "name": "OTI · Reglas de demostración",
+      "folder": "OTI · Ciudad Universitaria",
+      "interval": "10s",
+      "rules": [
+        {
+          "uid": "oti-cpu-demo",
+          "title": "CPU elevada · DEMO",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 120,
+                "to": 0
+              },
+              "datasourceUid": "oti-prometheus",
+              "model": {
+                "expr": "oti_device_cpu_percent{mode=\"demo\"}",
+                "refId": "A",
+                "instant": true,
+                "range": false,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "C",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        80
+                      ]
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "C"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "30s",
+          "annotations": {
+            "summary": "CPU elevada en {{ $labels.device }} · DEMOSTRACIÓN",
+            "description": "Mensaje de prueba generado por métricas simuladas. No representa una incidencia real de la universidad."
+          },
+          "labels": {
+            "mode": "demo",
+            "severity": "warning"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "oti-temp-demo",
+          "title": "Temperatura elevada · DEMO",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 120,
+                "to": 0
+              },
+              "datasourceUid": "oti-prometheus",
+              "model": {
+                "expr": "oti_device_temperature_celsius{mode=\"demo\"}",
+                "refId": "A",
+                "instant": true,
+                "range": false,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "C",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        70
+                      ]
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "C"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "30s",
+          "annotations": {
+            "summary": "Temperatura elevada en {{ $labels.device }} · DEMOSTRACIÓN",
+            "description": "Mensaje de prueba generado por métricas simuladas. No representa una incidencia real de la universidad."
+          },
+          "labels": {
+            "mode": "demo",
+            "severity": "warning"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "oti-down-demo",
+          "title": "Equipo sin respuesta · DEMO",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 120,
+                "to": 0
+              },
+              "datasourceUid": "oti-prometheus",
+              "model": {
+                "expr": "1-oti_device_reachable{mode=\"demo\"}",
+                "refId": "A",
+                "instant": true,
+                "range": false,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "C",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.5
+                      ]
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "C"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "30s",
+          "annotations": {
+            "summary": "Sin respuesta: {{ $labels.device }} · DEMOSTRACIÓN",
+            "description": "Mensaje de prueba generado por métricas simuladas. No representa una incidencia real de la universidad."
+          },
+          "labels": {
+            "mode": "demo",
+            "severity": "warning"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "oti-stale-demo",
+          "title": "Lecturas vencidas · DEMO",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 120,
+                "to": 0
+              },
+              "datasourceUid": "oti-prometheus",
+              "model": {
+                "expr": "time()-oti_device_last_success_timestamp_seconds{mode=\"demo\"}",
+                "refId": "A",
+                "instant": true,
+                "range": false,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "C",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        30
+                      ]
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "C"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "30s",
+          "annotations": {
+            "summary": "Lecturas vencidas: {{ $labels.device }} · DEMOSTRACIÓN",
+            "description": "Mensaje de prueba generado por métricas simuladas. No representa una incidencia real de la universidad."
+          },
+          "labels": {
+            "mode": "demo",
+            "severity": "warning"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "oti-colector-demo",
+          "title": "Colector inaccesible · DEMO",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 120,
+                "to": 0
+              },
+              "datasourceUid": "oti-prometheus",
+              "model": {
+                "expr": "1-up{job=\"oti-telegraf-demo\"}",
+                "refId": "A",
+                "instant": true,
+                "range": false,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "C",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.5
+                      ]
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "C"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "30s",
+          "annotations": {
+            "summary": "Prometheus no puede consultar a Telegraf · DEMOSTRACIÓN",
+            "description": "Mensaje de prueba generado por métricas simuladas. No representa una incidencia real de la universidad."
+          },
+          "labels": {
+            "mode": "demo",
+            "severity": "warning"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "oti-fuente-demo",
+          "title": "Fuente sin métricas · DEMO",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 120,
+                "to": 0
+              },
+              "datasourceUid": "oti-prometheus",
+              "model": {
+                "expr": "absent(oti_demo_updated_timestamp_seconds{mode=\"demo\"})",
+                "refId": "A",
+                "instant": true,
+                "range": false,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "C",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.5
+                      ]
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "C"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "30s",
+          "annotations": {
+            "summary": "No llegan métricas de la fuente de demostración",
+            "description": "Mensaje de prueba generado por métricas simuladas. No representa una incidencia real de la universidad."
+          },
+          "labels": {
+            "mode": "demo",
+            "severity": "warning"
+          },
+          "isPaused": false
+        }
+      ]
+    }
+  ],
+  "contactPoints": [
+    {
+      "orgId": 1,
+      "name": "Buzón local de demostración",
+      "receivers": [
+        {
+          "uid": "oti-local-email",
+          "type": "email",
+          "settings": {
+            "addresses": "oti-demo@example.test",
+            "singleEmail": true,
+            "subject": "[DEMO OTI] {{ if eq .Status \"firing\" }}Atención{{ else }}Recuperado{{ end }} · {{ .CommonLabels.alertname }}",
+            "message": "DEMOSTRACIÓN LOCAL. Este mensaje no describe una incidencia real de la universidad.\n\n{{ range .Alerts }}Equipo: {{ if .Labels.device }}{{ .Labels.device }}{{ else }}Sistema de recolección{{ end }}\nZona demostrativa: {{ .Labels.faculty }}\nEstado: {{ if eq .Status \"firing\" }}Requiere atención{{ else }}Condición recuperada{{ end }}\nMotivo: {{ .Annotations.summary }}\n\n{{ end }}Revisar las lecturas en el panel local. Una pérdida de comunicación no confirma un corte de energía.\n\nEntrega de prueba únicamente en el buzón de este equipo."
+          },
+          "disableResolveMessage": false
+        }
+      ]
+    }
+  ],
+  "policies": [
+    {
+      "orgId": 1,
+      "receiver": "Buzón local de demostración",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5s",
+      "group_interval": "15s",
+      "repeat_interval": "4h"
+    }
+  ]
+}

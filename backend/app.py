@@ -1,0 +1,699 @@
+"""Una entrada web, sesiones de servidor y Grafana autenticado por el portal."""
+from __future__ import annotations
+from contextlib import asynccontextmanager,contextmanager,suppress
+from dataclasses import dataclass,field
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+import asyncio,hashlib,json,logging,os,platform,re,secrets,sqlite3,time
+
+import httpx
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError,InvalidHashError
+from fastapi import FastAPI,HTTPException,Request
+from fastapi.responses import FileResponse,JSONResponse,StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.exceptions import RequestValidationError
+from pydantic import BaseModel,Field
+from starlette.background import BackgroundTask
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from backend.notifications import NotificationService,NotificationSettings,NotificationError,TestMail,TestWhatsApp,GrafanaNotification
+from backend.equipment import EquipmentStore,EquipmentInput,ControllerInput
+
+ROOT=Path(__file__).resolve().parents[1]
+PH=PasswordHasher()
+COOKIE='oti_session'
+VERSION='2.1.0-dev'
+USERNAME=r'^[a-z0-9][a-z0-9._-]{2,39}$'
+
+@dataclass
+class Settings:
+    data_dir:Path=field(default_factory=lambda:Path(os.getenv('OTI_DATA_DIR',ROOT/'data/v2/app')))
+    bootstrap_file:Path=field(default_factory=lambda:Path(os.getenv('OTI_BOOTSTRAP_FILE',ROOT/'.runtime/v2/bootstrap.json')))
+    frontend_dir:Path=field(default_factory=lambda:Path(os.getenv('OTI_FRONTEND_DIR',ROOT/'frontend/dist')))
+    prometheus_url:str=field(default_factory=lambda:os.getenv('OTI_PROMETHEUS_URL','http://127.0.0.1:9090'))
+    grafana_url:str=field(default_factory=lambda:os.getenv('OTI_GRAFANA_URL','http://127.0.0.1:3300/grafana'))
+    demo_url:str=field(default_factory=lambda:os.getenv('OTI_DEMO_URL','http://127.0.0.1:8766'))
+    feed_token:str=field(default_factory=lambda:os.getenv('OTI_FEED_TOKEN',''))
+    public_origin:str=field(default_factory=lambda:os.getenv('OTI_PUBLIC_ORIGIN','http://127.0.0.1:8080'))
+    secure_cookie:bool=field(default_factory=lambda:os.getenv('OTI_COOKIE_SECURE','false').lower()=='true')
+    testing:bool=False
+    ephemeral_bootstrap:bool=field(default_factory=lambda:os.getenv('OTI_EPHEMERAL_BOOTSTRAP','false').lower()=='true')
+    local_smtp_port:int=field(default_factory=lambda:int(os.getenv('OTI_LOCAL_SMTP_PORT','1026')))
+
+class Login(BaseModel):
+    username:str=Field(min_length=1,max_length=80)
+    password:str=Field(min_length=1,max_length=128)
+class NewUser(BaseModel):
+    username:str=Field(pattern=USERNAME)
+    name:str=Field(min_length=2,max_length=80)
+    role:Literal['admin','operator','viewer']
+    password:str=Field(min_length=12,max_length=128)
+class UserChange(BaseModel):
+    role:Literal['admin','operator','viewer']
+    active:bool
+class PasswordChange(BaseModel):
+    password:str=Field(min_length=12,max_length=128)
+class Scenario(BaseModel):
+    scenario:Literal['normal','cpu','temperatura','sin_respuesta','puerto']
+class Preferences(BaseModel):
+    organization:str=Field(min_length=3,max_length=90)
+    subtitle:str=Field(min_length=3,max_length=120)
+class OwnPassword(BaseModel):
+    current_password:str=Field(min_length=1,max_length=128)
+    password:str=Field(min_length=12,max_length=128)
+
+def create_app(settings:Settings|None=None,transport=None):
+    s=settings or Settings();s.data_dir.mkdir(parents=True,exist_ok=True)
+    dbpath=s.data_dir/'oti.sqlite3'
+    equipment=EquipmentStore(s.data_dir)
+    dummy_hash=PH.hash(secrets.token_urlsafe(24))
+    notifications=NotificationService(s.data_dir,urlsplit(s.demo_url).hostname or '127.0.0.1',s.local_smtp_port)
+    probe_interval_seconds=max(15,min(300,int(os.getenv('OTI_PROBE_INTERVAL_SECONDS','30'))))
+
+    @contextmanager
+    def db():
+        con=sqlite3.connect(dbpath,timeout=10);con.row_factory=sqlite3.Row
+        con.execute('PRAGMA foreign_keys=ON')
+        try:yield con;con.commit()
+        finally:con.close()
+
+    def initialize():
+        with db() as con:
+            con.executescript('''
+            PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,username TEXT UNIQUE NOT NULL,name TEXT NOT NULL,role TEXT NOT NULL,password_hash TEXT NOT NULL,active INTEGER NOT NULL DEFAULT 1,created_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER REFERENCES users(id),csrf TEXT NOT NULL,expires_at REAL NOT NULL,last_seen REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS login_attempts(username TEXT,ip TEXT,at REAL);
+            CREATE TABLE IF NOT EXISTS acknowledgements(fingerprint TEXT PRIMARY KEY,user_id INTEGER REFERENCES users(id),at REAL);
+            CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at REAL,user_id INTEGER,action TEXT,detail TEXT);
+            CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY CHECK(id=1),organization TEXT,subtitle TEXT);
+            INSERT OR IGNORE INTO preferences VALUES(1,'OTI · Universidad Nacional de San Martín','Ciudad Universitaria · Centro de monitoreo');
+            ''')
+            if con.execute('SELECT count(*) FROM users').fetchone()[0]==0:
+                if not s.bootstrap_file.exists():raise RuntimeError('Falta preparar los accesos locales. Ejecuta scripts/v2.py preparar.')
+                bootstrap=json.loads(s.bootstrap_file.read_text(encoding='utf-8'))
+                for u in bootstrap['users']:
+                    con.execute('INSERT INTO users(username,name,role,password_hash,created_at) VALUES(?,?,?,?,?)',(u['username'],u['name'],u['role'],PH.hash(u['password']),time.time()))
+
+    @asynccontextmanager
+    async def lifespan(app):
+        initialize()
+        notifications.initialize()
+        equipment.initialize()
+        if s.ephemeral_bootstrap and s.bootstrap_file.exists():
+            if s.bootstrap_file.resolve().parent!=s.data_dir.resolve() or s.bootstrap_file.name!='bootstrap.seed.json':raise RuntimeError('Ruta de la semilla temporal inválida.')
+            s.bootstrap_file.unlink()
+        app.state.http=httpx.AsyncClient(timeout=8,follow_redirects=False,transport=transport)
+        app.state.notifications=notifications
+        app.state.equipment=equipment
+        async def deliver_pending():
+            while True:
+                try:await asyncio.to_thread(notifications.deliver_one)
+                except sqlite3.OperationalError:logging.exception('No se pudo procesar la cola de notificaciones.')
+                await asyncio.sleep(2)
+        async def monitor_cycle():
+            devices=equipment.list_equipment()
+            controller_status={}
+            semaphore=asyncio.Semaphore(20)
+            async def sync_controller(controller):
+                async with semaphore:
+                    try:
+                        result=await equipment.sync_controller(controller['id'],app.state.http,regenerate=False)
+                        for item in result['devices']:
+                            state=item.get('controller_state','').lower()
+                            controller_status[item['id']]=any(
+                                value in state for value in ('registered','online','connected',' up')
+                            ) or state=='up'
+                    except Exception:
+                        logging.exception('No se pudo sincronizar el controlador %s.',controller['name'])
+            await asyncio.gather(*(sync_controller(controller) for controller in equipment.list_controllers()))
+            async def inspect(item):
+                async with semaphore:
+                    if item.get('controller_id'):
+                        available=controller_status.get(item['id'],False)
+                        equipment.record_probe(item['id'],available)
+                    else:
+                        try:
+                            result=await probe_equipment(item)
+                            available=result['available']
+                        except Exception:
+                            logging.exception('No se pudo comprobar el equipo %s (%s).',item['name'],item['management_ip'])
+                            available=False
+                labels={
+                    'mode':'real','device':item['name'],'device_id':item['id'],
+                    'management_ip':item['management_ip'],'faculty':item['faculty'],
+                    'alertname':'Equipo sin respuesta',
+                }
+                summary=('Equipo sin respuesta a la consulta de monitoreo.' if not available
+                         else 'El equipo volvió a responder a la consulta de monitoreo.')
+                try:
+                    await asyncio.to_thread(
+                        notifications.track_equipment_event,
+                        item['id']+':unreachable',not available,labels,summary,
+                    )
+                except Exception:
+                    logging.exception('No se pudo registrar la alerta de conectividad del equipo %s.',item['name'])
+            await asyncio.gather(*(inspect(item) for item in devices))
+        async def monitor_network():
+            while True:
+                try:await monitor_cycle()
+                except Exception:logging.exception('Falló el ciclo de monitoreo de equipos.')
+                await asyncio.sleep(probe_interval_seconds)
+        worker=asyncio.create_task(deliver_pending()) if not s.testing else None
+        monitor=asyncio.create_task(monitor_network()) if not s.testing else None
+        try:yield
+        finally:
+            for task in (worker,monitor):
+                if task:
+                    task.cancel()
+                    with suppress(asyncio.CancelledError):await task
+            await app.state.http.aclose()
+
+    app=FastAPI(title='OTI · Monitoreo',version=VERSION,lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None)
+    hosts=[urlsplit(s.public_origin).hostname,'127.0.0.1','localhost','app']+(['testserver'] if s.testing else [])
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=list(set(hosts)))
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request,exc):
+        # No devolver los valores ingresados: pueden contener una clave SMTP.
+        return JSONResponse({'detail':'Revisa los datos ingresados. '+str(exc.errors()[0]['msg'])[:180]},status_code=422)
+
+    def user_out(row):return {k:row[k] for k in ('id','username','name','role','active')}
+    def audit(uid,action,detail=''):
+        with db() as con:con.execute('INSERT INTO audit(at,user_id,action,detail) VALUES(?,?,?,?)',(time.time(),uid,action,detail[:300]))
+    def current(request):
+        token=request.cookies.get(COOKIE,'')
+        if not token or len(token)>256:return None
+        with db() as con:
+            row=con.execute('SELECT users.*,sessions.csrf,sessions.expires_at,sessions.last_seen FROM sessions JOIN users ON users.id=sessions.user_id WHERE token_hash=?',(hashlib.sha256(token.encode()).hexdigest(),)).fetchone()
+            now=time.time()
+            if not row or not row['active'] or row['expires_at']<now or row['last_seen']<now-1800:return None
+            con.execute('UPDATE sessions SET last_seen=? WHERE token_hash=?',(now,hashlib.sha256(token.encode()).hexdigest()))
+            return dict(row)
+    def require(request,roles=('admin','operator','viewer')):
+        u=getattr(request.state,'user',None)
+        if not u:raise HTTPException(401,'Inicia sesión para continuar.')
+        if u['role'] not in roles:raise HTTPException(403,'Tu perfil no permite realizar esta acción.')
+        return u
+
+    @app.middleware('http')
+    async def access(request,call_next):
+        path=request.url.path
+        if path=='/api/notifications/events':
+            if request.method!='POST' or not s.feed_token or not secrets.compare_digest(request.headers.get('authorization',''),'Bearer '+s.feed_token):
+                return JSONResponse({'detail':'Notificación no autorizada.'},401)
+        if request.method not in ('GET','HEAD','OPTIONS'):
+            origin=request.headers.get('origin')
+            allowed={s.public_origin,s.public_origin.replace('127.0.0.1','localhost')}
+            if origin and origin not in allowed:return JSONResponse({'detail':'Origen no permitido.'},403)
+            try:
+                if int(request.headers.get('content-length','0'))>1_000_000:return JSONResponse({'detail':'Petición demasiado grande.'},413)
+            except ValueError:return JSONResponse({'detail':'Petición inválida.'},400)
+        protected=(path.startswith('/api/') and path not in ('/api/health','/api/ready','/api/auth/login','/api/notifications/events')) or path.startswith('/grafana')
+        if protected:
+            u=current(request)
+            if not u:return JSONResponse({'detail':'Inicia sesión para continuar.'},401,headers={'Cache-Control':'no-store'})
+            request.state.user=u
+            if path.startswith('/api/') and request.method not in ('GET','HEAD','OPTIONS'):
+                if not secrets.compare_digest(request.headers.get('x-csrf-token',''),u['csrf']):return JSONResponse({'detail':'La sesión necesita actualizarse. Recarga la página.'},403)
+        response=await call_next(request)
+        response.headers['X-Content-Type-Options']='nosniff'
+        response.headers['Referrer-Policy']='same-origin'
+        response.headers['X-Frame-Options']='SAMEORIGIN'
+        if protected or path.startswith('/api/auth'):response.headers['Cache-Control']='no-store, private'
+        if not path.startswith('/grafana'):
+            response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
+        return response
+
+    @app.get('/api/health')
+    def health():return {'status':'ok','mode':'real','version':VERSION}
+
+    @app.get('/api/deployment')
+    def deployment(request:Request):
+        require(request)
+        return {'version':VERSION,'mode':'real','platform':platform.system().lower(),'architecture':platform.machine(),'container':Path('/.dockerenv').is_file(),'deployment':os.getenv('OTI_DEPLOYMENT','local'),'origin':s.public_origin}
+
+    @app.get('/api/ready')
+    async def readiness():
+        checks={}
+        with db() as con:checks['database']=con.execute('SELECT 1').fetchone()[0]==1
+        try:
+            response=await app.state.http.get(s.prometheus_url+'/api/v1/status/runtimeinfo')
+            checks['metrics']=response.is_success and bool(response.json().get('data'))
+        except (httpx.HTTPError,ValueError,KeyError,TypeError,IndexError):checks['metrics']=False
+        try:
+            response=await app.state.http.get(s.grafana_url+'/api/dashboards/uid/oti-v2-metricas',headers={'X-WEBAUTH-USER':'oti-readiness','X-WEBAUTH-ROLE':'Viewer'})
+            checks['graphics']=response.is_success and response.json().get('dashboard',{}).get('uid')=='oti-v2-metricas'
+        except (httpx.HTTPError,ValueError):checks['graphics']=False
+        ok=all(checks.values())
+        return JSONResponse({'status':'ready' if ok else 'waiting','checks':checks,'mode':'real'},status_code=200 if ok else 503)
+
+    @app.post('/api/auth/login')
+    def login(body:Login,request:Request):
+        username=body.username.strip().lower();ip=request.client.host if request.client else 'local';now=time.time()
+        with db() as con:
+            con.execute('DELETE FROM login_attempts WHERE at<?',(now-600,))
+            attempts=con.execute('SELECT count(*) FROM login_attempts WHERE at>? AND (username=? OR ip=?)',(now-300,username,ip)).fetchone()[0]
+            if attempts>=10:raise HTTPException(429,'Demasiados intentos. Espera unos minutos.')
+            row=con.execute('SELECT * FROM users WHERE username=?',(username,)).fetchone()
+        try:valid=PH.verify(row['password_hash'] if row else dummy_hash,body.password)
+        except (VerifyMismatchError,InvalidHashError):valid=False
+        if not valid or not row or not row['active']:
+            with db() as con:con.execute('INSERT INTO login_attempts VALUES(?,?,?)',(username,ip,now))
+            raise HTTPException(401,'Usuario o contraseña incorrectos.')
+        token=secrets.token_urlsafe(40);csrf=secrets.token_urlsafe(32)
+        with db() as con:
+            con.execute('DELETE FROM sessions WHERE expires_at<?',(now,))
+            con.execute('DELETE FROM login_attempts WHERE username=?',(username,))
+            con.execute('INSERT INTO sessions VALUES(?,?,?,?,?)',(hashlib.sha256(token.encode()).hexdigest(),row['id'],csrf,now+28800,now))
+        audit(row['id'],'Inicio de sesión')
+        response=JSONResponse({'user':user_out(row),'csrf':csrf})
+        response.set_cookie(COOKIE,token,max_age=28800,httponly=True,secure=s.secure_cookie,samesite='strict',path='/')
+        return response
+
+    @app.get('/api/auth/me')
+    def me(request:Request):
+        u=require(request);return {'user':user_out(u),'csrf':u['csrf']}
+
+    @app.post('/api/auth/logout')
+    def logout(request:Request):
+        u=require(request)
+        with db() as con:con.execute('DELETE FROM sessions WHERE token_hash=?',(hashlib.sha256(request.cookies[COOKIE].encode()).hexdigest(),))
+        audit(u['id'],'Cierre de sesión');response=JSONResponse({'ok':True});response.delete_cookie(COOKIE,path='/');return response
+
+    @app.post('/api/auth/password')
+    def own_password(body:OwnPassword,request:Request):
+        u=require(request)
+        try:valid=PH.verify(u['password_hash'],body.current_password)
+        except (VerifyMismatchError,InvalidHashError):valid=False
+        if not valid:raise HTTPException(400,'La contraseña actual no es correcta.')
+        with db() as con:
+            con.execute('UPDATE users SET password_hash=? WHERE id=?',(PH.hash(body.password),u['id']))
+            con.execute('DELETE FROM sessions WHERE user_id=? AND token_hash!=?',(u['id'],hashlib.sha256(request.cookies[COOKIE].encode()).hexdigest()))
+        audit(u['id'],'Contraseña propia actualizada');return {'ok':True}
+
+    async def prom(expr):
+        try:
+            r=await app.state.http.get(s.prometheus_url+'/api/v1/query',params={'query':expr});r.raise_for_status();v=r.json()
+            if v.get('status')!='success':raise ValueError('Consulta no disponible')
+            return v['data']['result']
+        except (httpx.HTTPError,ValueError,KeyError):raise HTTPException(503,'No se pueden consultar las métricas. Revisa el servicio de recolección.')
+
+    async def overview_data():
+        devices=equipment.list_equipment()
+        if not devices:
+            return {'mode':'real','devices':[],'updated_at':None,'source_healthy':False,'faculties':[]}
+        results=await asyncio.gather(
+            prom('timestamp(oti_device_uptime_centiseconds{mode="real"})'),
+            prom('oti_device_cpu_percent{mode="real"}'),
+            prom('oti_device_temperature_celsius{mode="real"}'),
+            prom('count by(device_id) (oti_interface_oper_status{mode="real"})'),
+            prom('sum by(device_id) (oti_interface_oper_status{mode="real"} == 1)'),
+        )
+        uptime=results[0]
+        metric_names=('cpu_percent','temperature_celsius','ports_total','ports_active')
+        maps={n:{x['metric']['device_id']:float(x['value'][1]) for x in result if 'device_id' in x['metric']} for n,result in zip(metric_names,results[1:])}
+        maps['last_success_timestamp_seconds']={x['metric']['device_id']:float(x['value'][1]) for x in uptime if 'device_id' in x['metric']}
+        maps['reachable']={x['metric']['device_id']:1 for x in uptime if 'device_id' in x['metric']}
+        now=time.time();output=[]
+        for meta in devices:
+            ident=meta['id']
+            d={**meta,'id':ident,'cpu':False,'temp':False,'ports':int(maps['ports_total'].get(ident,0))}
+            last=maps['last_success_timestamp_seconds'].get(ident)
+            reachable=maps['reachable'].get(ident);fresh=last is not None and now-last<30
+            # Las cifras vencidas nunca se muestran como lecturas actuales.
+            for n in ('cpu_percent','temperature_celsius','ports_active'):d[n]=maps[n].get(ident) if fresh and reachable==1 else None
+            d['clients']=meta.get('connected_clients')
+            d.update(last_success=last,reachable=reachable,ports_total=maps['ports_total'].get(ident),fresh=fresh)
+            probe_fresh=meta.get('last_probe') is not None and now-meta['last_probe']<probe_interval_seconds*2
+            d['status']=(
+                'Sin respuesta' if probe_fresh and meta.get('last_probe_status')=='unavailable'
+                else 'Disponible' if meta.get('controller_id') and probe_fresh and meta.get('last_probe_status')=='available'
+                else 'Sin datos' if reachable is None
+                else 'Datos vencidos' if not fresh
+                else 'Atención' if (d['cpu_percent'] or 0)>80 or (d['temperature_celsius'] or 0)>70
+                else 'Disponible'
+            )
+            output.append(d)
+        feed=uptime
+        faults=await prom('sum by(device_id) ((oti_interface_admin_status{mode="real"} == 1) and (oti_interface_oper_status{mode="real"} == 0))')
+        faultmap={x['metric'].get('device_id'):float(x['value'][1]) for x in faults}
+        for d in output:
+            d['ports_without_link']=int(faultmap.get(d['id'],0)) if d['fresh'] and d['reachable']==1 else None
+            if d['status']=='Disponible' and d['ports_without_link']:d['status']='Atención'
+        updated=float(feed[0]['value'][1]) if feed else None
+        return {'mode':'real','devices':output,'updated_at':updated,'source_healthy':updated is not None and now-updated<30,'faculties':sorted({d['faculty'] for d in devices})}
+
+    @app.get('/api/overview')
+    async def overview(request:Request):require(request);return await overview_data()
+
+    @app.get('/api/devices/{ident}')
+    async def detail(ident:str,request:Request):
+        require(request)
+        stored=equipment.get_equipment(ident)
+        if not stored:raise HTTPException(404,'Equipo no encontrado.')
+        state=await overview_data();device=next(d for d in state['devices'] if d['id']==ident)
+        selector='mode="real",device_id='+json.dumps(ident)
+        values=await asyncio.gather(prom('oti_interface_oper_status{'+selector+'}'),prom('oti_interface_admin_status{'+selector+'}'))
+        oper={x['metric'].get('interface',x['metric'].get('interface_index','')):float(x['value'][1]) for x in values[0]}
+        admin={x['metric'].get('interface',x['metric'].get('interface_index','')):float(x['value'][1]) for x in values[1]}
+        port_names=sorted(set(oper)|set(admin))
+        ports=[{'name':name,'oper':oper.get(name) if device['fresh'] and device['reachable']==1 else None,'admin':admin.get(name)} for name in port_names]
+        return {'device':device,'ports':ports}
+
+    async def grafana_json(path):
+        try:
+            r=await app.state.http.get(s.grafana_url+'/'+path,headers={'X-WEBAUTH-USER':'oti-system','X-WEBAUTH-ROLE':'Admin'});r.raise_for_status();return r.json()
+        except (httpx.HTTPError,ValueError):raise HTTPException(503,'Grafana no está disponible en este momento.')
+
+    @app.get('/api/alerts')
+    async def alerts(request:Request):
+        require(request);rows=await grafana_json('api/alertmanager/grafana/api/v2/alerts')
+        output=[]
+        with db() as con:
+            for row in rows:
+                labels=row.get('labels',{})
+                if labels.get('mode') not in ('real','production'):continue
+                fp=hashlib.sha256(json.dumps({'alert':labels.get('alertname'),'device':labels.get('device_id','sistema'),'starts':row.get('startsAt')},sort_keys=True).encode()).hexdigest()[:24]
+                ack=con.execute('SELECT acknowledgements.at,users.name FROM acknowledgements JOIN users ON users.id=acknowledgements.user_id WHERE fingerprint=?',(fp,)).fetchone()
+                output.append({'id':fp,'labels':labels,'annotations':row.get('annotations',{}),'starts_at':row.get('startsAt'),'state':row.get('status',{}).get('state','active'),'acknowledgement':dict(ack) if ack else None})
+            known={(item['labels'].get('alertname'),item['labels'].get('device_id')) for item in output}
+            for event in notifications.active_event_states():
+                ident,event_type=event['event_key'].rsplit(':',1)
+                if event_type!='unreachable':continue
+                device=equipment.get_equipment(ident)
+                if not device:continue
+                labels={
+                    'mode':'real','device':device['name'],'device_id':ident,
+                    'management_ip':device['management_ip'],'faculty':device['faculty'],
+                    'alertname':'Equipo sin respuesta','oti_event':'unreachable','severity':'critical',
+                }
+                if (labels['alertname'],ident) in known:continue
+                fp=hashlib.sha256(json.dumps({'alert':labels['alertname'],'device':ident,'starts':event['starts_at']},sort_keys=True).encode()).hexdigest()[:24]
+                ack=con.execute('SELECT acknowledgements.at,users.name FROM acknowledgements JOIN users ON users.id=acknowledgements.user_id WHERE fingerprint=?',(fp,)).fetchone()
+                output.append({
+                    'id':fp,'labels':labels,
+                    'annotations':{'summary':'El equipo no responde a la comprobación de conectividad.'},
+                    'starts_at':event['starts_at'],'state':'active',
+                    'acknowledgement':dict(ack) if ack else None,
+                })
+        return {'alerts':output,'mode':'real'}
+
+    @app.post('/api/alerts/{fingerprint}/acknowledge')
+    def acknowledge(fingerprint:str,request:Request):
+        u=require(request,('admin','operator'))
+        if not re.fullmatch('[a-f0-9]{24}',fingerprint):raise HTTPException(400,'Identificador inválido.')
+        with db() as con:con.execute('INSERT OR REPLACE INTO acknowledgements VALUES(?,?,?)',(fingerprint,u['id'],time.time()))
+        audit(u['id'],'Seguimiento de alerta',fingerprint);return {'ok':True}
+
+    async def feed(path,method='GET',body=None):
+        try:
+            r=await app.state.http.request(method,s.demo_url+path,headers={'X-OTI-Internal':s.feed_token},json=body);r.raise_for_status();return r.json()
+        except (httpx.HTTPError,ValueError):raise HTTPException(503,'El servicio de demostración no está disponible.')
+
+    @app.get('/api/demo')
+    async def demo(request:Request):require(request,('admin','operator'));v=await feed('/api/state');return {'scenario':v['scenario'],'scenario_name':v['scenario_name']}
+    @app.post('/api/demo')
+    async def demo_change(body:Scenario,request:Request):
+        u=require(request,('admin','operator'));result=await feed('/api/scenario','POST',{'scenario':body.scenario});audit(u['id'],'Escenario de demostración',body.scenario);return result
+    @app.get('/api/mail')
+    async def mail(request:Request):
+        require(request,('admin','operator'));return {'messages':await feed('/api/inbox')}
+
+    @app.get('/api/inventory')
+    def inventory(request:Request):
+        require(request)
+        items=equipment.list_equipment()
+        return {'switches':[d for d in items if d['equipment_type']=='Switch'],
+                'access_points':[d for d in items if d['equipment_type']=='Access Point']}
+
+    @app.get('/api/equipment')
+    def equipment_list(request:Request):
+        require(request)
+        return {'equipment':equipment.list_equipment()}
+
+    @app.post('/api/equipment',status_code=201)
+    def equipment_create(body:EquipmentInput,request:Request):
+        u=require(request,('admin',))
+        try:
+            item=equipment.save_equipment(body)
+        except sqlite3.IntegrityError:
+            raise HTTPException(409,'Ya existe un equipo con esa IP y puerto de monitoreo.')
+        except ValueError as error:
+            raise HTTPException(400,str(error))
+        audit(u['id'],'Equipo de red creado',f'{item["name"]} · {item["management_ip"]}')
+        return item
+
+    @app.put('/api/equipment/{ident}')
+    def equipment_update(ident:str,body:EquipmentInput,request:Request):
+        u=require(request,('admin',))
+        try:
+            item=equipment.save_equipment(body,ident)
+        except sqlite3.IntegrityError:
+            raise HTTPException(409,'Ya existe un equipo con esa IP y puerto de monitoreo.')
+        except ValueError as error:
+            raise HTTPException(400,str(error))
+        if item is None:raise HTTPException(404,'Equipo no encontrado.')
+        audit(u['id'],'Equipo de red actualizado',f'{item["name"]} · {item["management_ip"]}')
+        return item
+
+    @app.delete('/api/equipment/{ident}')
+    def equipment_delete(ident:str,request:Request):
+        u=require(request,('admin',))
+        item=equipment.get_equipment(ident)
+        if not item:raise HTTPException(404,'Equipo no encontrado.')
+        equipment.delete_equipment(ident)
+        audit(u['id'],'Equipo de red eliminado',f'{item["name"]} · {item["management_ip"]}')
+        return {'ok':True}
+
+    async def probe_equipment(item):
+        if item.get('controller_id'):
+            controller=equipment.get_controller(item['controller_id'])
+            if not controller:raise HTTPException(400,'El controlador asociado ya no existe.')
+            credentials=equipment.controller_credentials(controller['id'])
+            probe_target={**controller,'monitoring_port':controller['port'],'protocol':'RESTCONF API','username':controller['username']}
+        else:
+            credentials=equipment.credentials(item['id'])
+            probe_target=item
+        try:
+            ok,message=await equipment.probe(probe_target,credentials,app.state.http)
+        except RuntimeError as error:
+            raise HTTPException(503,str(error))
+        equipment.record_probe(item['id'],ok)
+        return {'available':ok,'message':message,'checked_at':time.time()}
+
+    @app.post('/api/equipment/test-connection')
+    async def equipment_test(body:EquipmentInput,request:Request):
+        require(request,('admin',))
+        if body.controller_id:
+            controller=equipment.get_controller(body.controller_id)
+            if not controller:raise HTTPException(400,'Elige un controlador registrado.')
+            item={**controller,'protocol':'RESTCONF API','username':controller['username']}
+            credentials=equipment.controller_credentials(controller['id'])
+        else:
+            item=body.model_dump(exclude={'password','community','auth_password','privacy_password'})
+            item['id']='unsaved'
+            credentials=body.secret_values()
+        try:
+            ok,message=await equipment.probe(item,credentials,app.state.http)
+        except RuntimeError as error:
+            raise HTTPException(503,str(error))
+        except (KeyError,ValueError):
+            raise HTTPException(400,'Completa las credenciales del protocolo seleccionado.')
+        return {'available':ok,'message':message,'checked_at':time.time()}
+
+    @app.post('/api/equipment/{ident}/read-now')
+    async def equipment_read_now(ident:str,request:Request):
+        u=require(request,('admin','operator'))
+        item=equipment.get_equipment(ident)
+        if not item:raise HTTPException(404,'Equipo no encontrado.')
+        try:
+            result=await probe_equipment(item)
+        except (KeyError,ValueError):
+            raise HTTPException(400,'Completa las credenciales del protocolo seleccionado.')
+        audit(u['id'],'Lectura de conectividad solicitada',f'{item["name"]} · {result["message"]}')
+        return result
+
+    @app.get('/api/controllers')
+    def controllers_list(request:Request):
+        require(request,('admin',))
+        return {'controllers':equipment.list_controllers()}
+
+    @app.post('/api/controllers',status_code=201)
+    def controller_create(body:ControllerInput,request:Request):
+        u=require(request,('admin',))
+        try:
+            item=equipment.save_controller(body)
+        except sqlite3.IntegrityError:
+            raise HTTPException(409,'Ya existe un controlador con esa IP.')
+        except ValueError as error:
+            raise HTTPException(400,str(error))
+        audit(u['id'],'Controlador inalámbrico registrado',f'{item["name"]} · {item["management_ip"]}')
+        return item
+
+    @app.post('/api/controllers/test-connection')
+    async def controller_test(body:ControllerInput,request:Request):
+        require(request,('admin',))
+        if not body.password:raise HTTPException(400,'Indica la contraseña del controlador.')
+        target={'management_ip':body.management_ip,'monitoring_port':body.port,'protocol':'RESTCONF API','username':body.username}
+        try:
+            ok,message=await equipment.probe(target,{'password':body.password.get_secret_value()},app.state.http)
+        except RuntimeError as error:
+            raise HTTPException(503,str(error))
+        return {'available':ok,'message':message,'checked_at':time.time()}
+
+    @app.put('/api/controllers/{ident}')
+    def controller_update(ident:str,body:ControllerInput,request:Request):
+        u=require(request,('admin',))
+        try:
+            item=equipment.save_controller(body,ident)
+        except sqlite3.IntegrityError:
+            raise HTTPException(409,'Ya existe un controlador con esa IP.')
+        except ValueError as error:
+            raise HTTPException(400,str(error))
+        if item is None:raise HTTPException(404,'Controlador no encontrado.')
+        audit(u['id'],'Controlador inalámbrico actualizado',f'{item["name"]} · {item["management_ip"]}')
+        return item
+
+    @app.delete('/api/controllers/{ident}')
+    def controller_delete(ident:str,request:Request):
+        u=require(request,('admin',))
+        if not equipment.get_controller(ident):raise HTTPException(404,'Controlador no encontrado.')
+        with equipment.db() as con:
+            linked=con.execute('SELECT count(*) FROM equipment WHERE controller_id=?',(ident,)).fetchone()[0]
+            if linked:raise HTTPException(409,'Desasocia primero los AP administrados por este controlador.')
+            con.execute('DELETE FROM wireless_controllers WHERE id=?',(ident,))
+        audit(u['id'],'Controlador inalámbrico eliminado',ident)
+        return {'ok':True}
+
+    @app.post('/api/controllers/{ident}/sync')
+    async def controller_sync(ident:str,request:Request):
+        u=require(request,('admin','operator'))
+        try:
+            result=await equipment.sync_controller(ident,app.state.http)
+        except KeyError:
+            raise HTTPException(404,'Controlador no encontrado.')
+        except ValueError as error:
+            raise HTTPException(502,str(error))
+        audit(u['id'],'AP sincronizados desde controlador',f'{ident} · {result["imported"]} equipos')
+        return result
+
+    @app.get('/api/preferences')
+    def preferences(request:Request):
+        require(request)
+        with db() as con:return dict(con.execute('SELECT organization,subtitle FROM preferences WHERE id=1').fetchone())
+    @app.put('/api/preferences')
+    def update_preferences(body:Preferences,request:Request):
+        u=require(request,('admin',))
+        with db() as con:con.execute('UPDATE preferences SET organization=?,subtitle=? WHERE id=1',(body.organization.strip(),body.subtitle.strip()))
+        audit(u['id'],'Preferencias de presentación actualizadas');return body.model_dump()
+
+    @app.get('/api/notifications/status')
+    def notification_status(request:Request):
+        require(request);return notifications.status()
+
+    @app.get('/api/notifications/settings')
+    def notification_settings(request:Request):
+        require(request,('admin',));return notifications.get()
+
+    @app.put('/api/notifications/settings')
+    def notification_save(body:NotificationSettings,request:Request):
+        u=require(request,('admin',))
+        try:result=notifications.save(body)
+        except NotificationError as error:raise HTTPException(400,str(error))
+        audit(u['id'],'Notificaciones actualizadas',f"Modo {body.mode}; {sum(r.active for r in body.recipients)} destinatarios activos")
+        return result
+
+    @app.get('/api/notifications/deliveries')
+    def notification_deliveries(request:Request):
+        require(request,('admin',));return {'deliveries':notifications.deliveries()}
+
+    @app.post('/api/notifications/test')
+    def notification_test(body:TestMail,request:Request):
+        u=require(request,('admin',))
+        try:ident=notifications.queue_test(body.recipient)
+        except NotificationError as error:raise HTTPException(400,str(error))
+        result=notifications.deliver_one(ident)
+        if result is None:result=next((d for d in notifications.deliveries() if d['id']==ident),None)
+        audit(u['id'],'Prueba de correo solicitada',f'Entrega {ident}')
+        return {'delivery':result}
+
+    @app.post('/api/notifications/whatsapp/test')
+    def notification_whatsapp_test(body:TestWhatsApp,request:Request):
+        u=require(request,('admin',))
+        try:ident=notifications.queue_whatsapp_test()
+        except NotificationError as error:raise HTTPException(400,str(error))
+        result=notifications.deliver_one(ident)
+        if result is None:result=next((d for d in notifications.deliveries() if d['id']==ident),None)
+        audit(u['id'],'Prueba de WhatsApp solicitada',f'Entrega {ident}')
+        return {'delivery':result}
+    @app.post('/api/notifications/events')
+    def notification_events(body:GrafanaNotification,request:Request):
+        expected='Bearer '+s.feed_token
+        if not s.feed_token or not secrets.compare_digest(request.headers.get('authorization',''),expected):raise HTTPException(401,'Notificación no autorizada.')
+        return notifications.receive(body)
+
+    @app.get('/api/users')
+    def users(request:Request):
+        require(request,('admin',))
+        with db() as con:return {'users':[user_out(r) for r in con.execute('SELECT * FROM users ORDER BY id')]}
+    @app.post('/api/users',status_code=201)
+    def create_user(body:NewUser,request:Request):
+        u=require(request,('admin',))
+        try:
+            with db() as con:con.execute('INSERT INTO users(username,name,role,password_hash,created_at) VALUES(?,?,?,?,?)',(body.username,body.name.strip(),body.role,PH.hash(body.password),time.time()))
+        except sqlite3.IntegrityError:raise HTTPException(409,'Ese nombre de usuario ya está registrado.')
+        audit(u['id'],'Usuario creado',body.username);return {'ok':True}
+    @app.patch('/api/users/{ident}')
+    def change_user(ident:int,body:UserChange,request:Request):
+        u=require(request,('admin',))
+        if ident==u['id'] and (not body.active or body.role!='admin'):raise HTTPException(400,'No puedes quitarte tu propio acceso de administración.')
+        with db() as con:
+            old=con.execute('SELECT * FROM users WHERE id=?',(ident,)).fetchone()
+            if not old:raise HTTPException(404,'Usuario no encontrado.')
+            count=con.execute('SELECT count(*) FROM users WHERE active=1 AND role="admin"').fetchone()[0]
+            if old['role']=='admin' and old['active'] and count<=1 and (not body.active or body.role!='admin'):raise HTTPException(400,'Debe permanecer un administrador activo.')
+            con.execute('UPDATE users SET role=?,active=? WHERE id=?',(body.role,int(body.active),ident));con.execute('DELETE FROM sessions WHERE user_id=?',(ident,))
+        audit(u['id'],'Acceso de usuario actualizado',str(ident));return {'ok':True}
+    @app.post('/api/users/{ident}/password')
+    def reset_password(ident:int,body:PasswordChange,request:Request):
+        u=require(request,('admin',))
+        if ident==u['id']:raise HTTPException(400,'Para tu propia cuenta utiliza un procedimiento de cambio de clave supervisado.')
+        with db() as con:
+            if not con.execute('SELECT id FROM users WHERE id=?',(ident,)).fetchone():raise HTTPException(404,'Usuario no encontrado.')
+            con.execute('UPDATE users SET password_hash=? WHERE id=?',(PH.hash(body.password),ident));con.execute('DELETE FROM sessions WHERE user_id=?',(ident,))
+        audit(u['id'],'Clave de usuario restablecida',str(ident));return {'ok':True}
+    @app.get('/api/audit')
+    def audit_log(request:Request):
+        require(request,('admin',))
+        with db() as con:return {'events':[dict(r) for r in con.execute('SELECT audit.id,at,action,detail,users.name FROM audit LEFT JOIN users ON users.id=audit.user_id ORDER BY audit.id DESC LIMIT 30')]}
+
+    @app.api_route('/grafana/{path:path}',methods=['GET','HEAD','POST','PUT','PATCH','DELETE'])
+    async def grafana_proxy(path:str,request:Request):
+        u=require(request)
+        if '..' in path.split('/') or '\\' in path:raise HTTPException(400,'Ruta inválida.')
+        # La integración solo permite lectura y las consultas POST de las gráficas.
+        if request.method not in ('GET','HEAD') and path not in ('api/ds/query','api/frontend-metrics'):
+            raise HTTPException(403,'La edición de Grafana está reservada al aprovisionamiento del proyecto.')
+        if path.startswith(('api/admin/','api/auth/')) or path in ('login','logout'):raise HTTPException(403,'Ruta no disponible desde el portal.')
+        forwarded={'X-WEBAUTH-USER':u['username'],'X-WEBAUTH-ROLE':'Viewer','Accept':request.headers.get('accept','*/*')}
+        if request.headers.get('content-type'):forwarded['Content-Type']=request.headers['content-type']
+        req=app.state.http.build_request(request.method,s.grafana_url+'/'+path,params=request.query_params,headers=forwarded,content=await request.body())
+        try:upstream=await app.state.http.send(req,stream=True)
+        except httpx.HTTPError:raise HTTPException(503,'Los gráficos no están disponibles. Inténtalo de nuevo en unos segundos.')
+        excluded={'connection','keep-alive','transfer-encoding','content-length','set-cookie','x-frame-options'}
+        headers={k:v for k,v in upstream.headers.items() if k.lower() not in excluded}
+        if 'location' in headers:headers['location']=headers['location'].replace(s.grafana_url,s.public_origin+'/grafana')
+        return StreamingResponse(upstream.aiter_raw(),status_code=upstream.status_code,headers=headers,background=BackgroundTask(upstream.aclose))
+
+    if (s.frontend_dir/'assets').exists():app.mount('/assets',StaticFiles(directory=s.frontend_dir/'assets'),name='assets')
+    @app.get('/{path:path}')
+    def spa(path:str):
+        if path.startswith(('api/','grafana')):raise HTTPException(404,'Ruta no encontrada.')
+        p=s.frontend_dir/'index.html'
+        if not p.exists():raise HTTPException(503,'Falta compilar la interfaz de la versión 2.')
+        return FileResponse(p)
+    return app
+
+app=create_app()

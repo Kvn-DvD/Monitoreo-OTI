@@ -1,0 +1,406 @@
+{
+  "uid": "oti-arquitectura",
+  "title": "Arquitectura · DEMO",
+  "description": "Versión de desarrollo OTI/UNSM. Métricas simuladas; no representa el estado real de la universidad.",
+  "tags": [
+    "OTI",
+    "DEMO",
+    "Ciudad Universitaria"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m"
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "facultad",
+        "label": "Facultad / zona demo",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "oti-prometheus"
+        },
+        "definition": "label_values(oti_device_reachable{mode=\"demo\"}, faculty)",
+        "query": {
+          "query": "label_values(oti_device_reachable{mode=\"demo\"}, faculty)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "Todas",
+          "value": "$__all"
+        },
+        "options": []
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "Inicio",
+      "type": "link",
+      "url": "/d/oti-campus/ciudad-universitaria?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Switches",
+      "type": "link",
+      "url": "/d/oti-switches/switches?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Puntos Wi-Fi",
+      "type": "link",
+      "url": "/d/oti-aps/puntos-wifi?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Detalle de equipo",
+      "type": "link",
+      "url": "/d/oti-equipo/equipo?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Alertas",
+      "type": "link",
+      "url": "/d/oti-alertas/alertas?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Arquitectura",
+      "type": "link",
+      "url": "/d/oti-arquitectura/arquitectura?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Probar escenarios y correo",
+      "type": "link",
+      "url": "http://127.0.0.1:8765/",
+      "targetBlank": true,
+      "icon": "external link"
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "",
+      "type": "text",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 7
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "## Arquitectura del prototipo\n**UNSM · Oficina de Tecnologías de la Información**  /  Ciudad Universitaria\n\nUna integración local preparada para evolucionar hacia la red de gestión de la universidad.\n\n🟠 **DEMOSTRACIÓN LOCAL · Todas las métricas y ubicaciones de los ocho equipos son simuladas.**\n\n[Inicio](/d/oti-campus/ciudad-universitaria?refresh=5s&kiosk) · [Switches](/d/oti-switches/switches?refresh=5s&kiosk) · [Puntos Wi-Fi](/d/oti-aps/puntos-wifi?refresh=5s&kiosk) · [Detalle de equipo](/d/oti-equipo/equipo?refresh=5s&kiosk) · [Alertas](/d/oti-alertas/alertas?refresh=5s&kiosk) · [Arquitectura](/d/oti-arquitectura/arquitectura?refresh=5s&kiosk)"
+      }
+    },
+    {
+      "id": 2,
+      "title": "Recorrido que funciona en esta versión",
+      "type": "text",
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 14,
+        "h": 12
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "## Datos simulados → Telegraf → Prometheus → Grafana\n\n**Generador local:** representa ocho equipos ficticios mediante lecturas HTTP.\n\n**Telegraf:** lee los datos y publica las métricas.\n\n**Prometheus:** consulta a Telegraf y guarda el historial.\n\n**Grafana:** muestra los paneles y evalúa las alertas.\n\n**SMTP local:** recibe los correos de prueba; no los retransmite."
+      }
+    },
+    {
+      "id": 3,
+      "title": "Conexiones reales · siguiente etapa",
+      "type": "text",
+      "gridPos": {
+        "x": 14,
+        "y": 7,
+        "w": 10,
+        "h": 12
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Switches:** SNMPv3; Streaming Telemetry solo donde se compruebe soporte.\n\n**AP Cisco:** evaluar la información disponible en el controlador.\n\n**Otros AP:** identificar controlador o acceso individual compatible.\n\nLos ejemplos de configuración real están desactivados. Se necesita validar modelo, firmware, ubicación, acceso y permisos."
+      }
+    },
+    {
+      "id": 4,
+      "title": "Prometheus puede consultar a Telegraf",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 8,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "oti-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#16A34A"
+          },
+          "noValue": "Sin datos",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "oti-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "up{job=\"oti-telegraf-demo\"}",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{device}}",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Antigüedad de la demostración",
+      "type": "stat",
+      "gridPos": {
+        "x": 8,
+        "y": 19,
+        "w": 8,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "oti-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#2563EB"
+          },
+          "noValue": "Sin datos",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "oti-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "time()-oti_demo_updated_timestamp_seconds{mode=\"demo\"}",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{device}}",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Muestras que recibe Prometheus",
+      "type": "stat",
+      "gridPos": {
+        "x": 16,
+        "y": 19,
+        "w": 8,
+        "h": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "oti-prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#2563EB"
+          },
+          "noValue": "Sin datos",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 80
+              },
+              {
+                "color": "red",
+                "value": 90
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "oti-prometheus"
+          },
+          "editorMode": "code",
+          "expr": "scrape_samples_scraped{job=\"oti-telegraf-demo\"}",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{device}}",
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Traslado a Ubuntu",
+      "type": "text",
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 24,
+        "h": 6
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "Las configuraciones y los paneles se conservan en archivos. La carpeta `deploy/ubuntu` contiene la propuesta de despliegue de la demostración.\n\nPara la red institucional se deben definir los accesos autorizados, credenciales protegidas, certificados, retención, respaldos y servidor SMTP. La VM necesita continuidad de energía para poder notificar incidencias."
+      }
+    }
+  ]
+}

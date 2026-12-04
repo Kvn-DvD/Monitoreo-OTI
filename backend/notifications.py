@@ -1,0 +1,392 @@
+"""Destinatarios, entrega SMTP y cola persistente para las alertas de Grafana."""
+from __future__ import annotations
+from contextlib import contextmanager
+from email.message import EmailMessage
+from email.utils import formataddr,formatdate
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlencode
+from urllib.request import Request,urlopen
+import hashlib,json,os,re,smtplib,socket,sqlite3,ssl,threading,time
+
+from cryptography.fernet import Fernet,InvalidToken
+from pydantic import BaseModel,Field,field_validator,model_validator
+
+EVENTS={'cpu','temperature','unreachable','collection'}
+EMAIL=re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$")
+
+def email_address(value):
+    value=value.strip()
+    if len(value)>254 or not EMAIL.fullmatch(value) or '..' in value.split('@')[1]:
+        raise ValueError('Escribe una dirección de correo válida, sin nombres ni espacios.')
+    local,domain=value.rsplit('@',1)
+    return local+'@'+domain.lower()
+
+class Recipient(BaseModel):
+    email:str=Field(max_length=254)
+    name:str=Field(default='',max_length=80)
+    active:bool=True
+    @field_validator('email')
+    @classmethod
+    def valid_email(cls,value):return email_address(value)
+
+class SMTPSettings(BaseModel):
+    host:str=Field(default='',max_length=253)
+    port:int=Field(default=587,ge=1,le=65535)
+    security:Literal['starttls','tls']='starttls'
+    username:str=Field(default='',max_length=254)
+    password:str|None=Field(default=None,max_length=1024,repr=False)
+    clear_password:bool=False
+    from_address:str=Field(default='',max_length=254)
+    from_name:str=Field(default='OTI Monitoreo',min_length=1,max_length=80)
+    @field_validator('host','username','from_name')
+    @classmethod
+    def single_line(cls,value):
+        if any(ord(c)<32 or ord(c)==127 for c in value):raise ValueError('No se permiten saltos de línea ni caracteres de control.')
+        return value.strip()
+    @field_validator('host')
+    @classmethod
+    def valid_host(cls,value):
+        if value and not re.fullmatch(r'[A-Za-z0-9.:-]+',value):raise ValueError('Indica solo el nombre o IP del servidor, sin URL ni puerto.')
+        return value
+    @field_validator('from_address')
+    @classmethod
+    def valid_from(cls,value):return email_address(value) if value.strip() else ''
+
+class NotificationSettings(BaseModel):
+    enabled:bool=True
+    mode:Literal['local','smtp']='local'
+    recipients:list[Recipient]=Field(default_factory=lambda:[Recipient(email='oti-demo@example.test',name='Buzón de prueba')],max_length=30)
+    events:list[Literal['cpu','temperature','unreachable','collection']]=Field(default_factory=lambda:sorted(EVENTS),max_length=4)
+    notify_recovery:bool=True
+    smtp:SMTPSettings=Field(default_factory=SMTPSettings)
+    whatsapp_enabled:bool=False
+    whatsapp_phone:str=''
+    @field_validator('whatsapp_phone')
+    @classmethod
+    def valid_phone(cls,value):
+        value=value.strip()
+        if value and not re.fullmatch(r'\+[1-9][0-9]{7,14}',value):
+            raise ValueError('Usa un número WhatsApp internacional, por ejemplo +51987654321.')
+        return value
+    @model_validator(mode='after')
+    def valid_settings(self):
+        addresses=[r.email.lower() for r in self.recipients]
+        if len(addresses)!=len(set(addresses)):raise ValueError('Hay destinatarios repetidos.')
+        if self.enabled and not any(r.active for r in self.recipients):raise ValueError('Agrega al menos un destinatario activo o desactiva los avisos.')
+        if self.mode=='smtp' and (not self.smtp.host or not self.smtp.from_address):raise ValueError('Completa el servidor y la dirección del remitente para el envío real.')
+        if self.whatsapp_enabled and not self.whatsapp_phone:raise ValueError('Indica el número de destino de WhatsApp.')
+        return self
+
+class TestMail(BaseModel):
+    recipient:str=Field(max_length=254)
+    @field_validator('recipient')
+    @classmethod
+    def valid_recipient(cls,value):return email_address(value)
+
+class TestWhatsApp(BaseModel):
+    pass
+
+class GrafanaAlert(BaseModel):
+    status:Literal['firing','resolved']
+    labels:dict[str,str]=Field(default_factory=dict,max_length=40)
+    annotations:dict[str,str]=Field(default_factory=dict,max_length=30)
+    startsAt:str=Field(default='',max_length=100)
+    fingerprint:str=Field(default='',max_length=128)
+    @field_validator('labels','annotations')
+    @classmethod
+    def bounded_values(cls,value):
+        if any(len(k)>128 or len(v)>4000 for k,v in value.items()):raise ValueError('Alerta demasiado grande.')
+        return value
+
+class GrafanaNotification(BaseModel):
+    alerts:list[GrafanaAlert]=Field(min_length=1,max_length=100)
+
+class NotificationError(ValueError):pass
+
+class NotificationService:
+    def __init__(self,data_dir:Path,local_host='127.0.0.1',local_port=1026):
+        self.data_dir=data_dir;self.path=data_dir/'oti.sqlite3'
+        self.local_host=local_host;self.local_port=local_port
+        self.lock=threading.RLock();self.cipher=None
+
+    @contextmanager
+    def db(self):
+        con=sqlite3.connect(self.path,timeout=10);con.row_factory=sqlite3.Row
+        try:yield con;con.commit()
+        except Exception:con.rollback();raise
+        finally:con.close()
+
+    def initialize(self):
+        with self.db() as con:
+            con.executescript('''
+            CREATE TABLE IF NOT EXISTS notification_settings(id INTEGER PRIMARY KEY CHECK(id=1),config TEXT NOT NULL,password_cipher TEXT NOT NULL DEFAULT '',revision INTEGER NOT NULL DEFAULT 1);
+            CREATE TABLE IF NOT EXISTS notification_deliveries(id INTEGER PRIMARY KEY,created_at REAL NOT NULL,updated_at REAL NOT NULL,kind TEXT NOT NULL,event_key TEXT NOT NULL,revision INTEGER NOT NULL,mode TEXT NOT NULL,recipients TEXT NOT NULL,subject TEXT NOT NULL,body TEXT NOT NULL,status TEXT NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next_attempt REAL NOT NULL DEFAULT 0,detail TEXT NOT NULL DEFAULT '');
+            CREATE TABLE IF NOT EXISTS notification_event_states(event_key TEXT PRIMARY KEY,active INTEGER NOT NULL,starts_at TEXT NOT NULL,updated_at REAL NOT NULL);
+            CREATE INDEX IF NOT EXISTS notification_pending ON notification_deliveries(status,next_attempt);
+            CREATE INDEX IF NOT EXISTS notification_dedup ON notification_deliveries(event_key,created_at);
+            ''')
+            row=con.execute('SELECT * FROM notification_settings WHERE id=1').fetchone()
+            if row is None:
+                defaults=NotificationSettings().model_dump(exclude={'smtp':{'password','clear_password'}})
+                con.execute('INSERT INTO notification_settings(id,config) VALUES(1,?)',(json.dumps(defaults),))
+            # Un trabajo interrumpido puede reintentarse; conserva su ID e intentos.
+            con.execute("UPDATE notification_deliveries SET status='queued' WHERE status='sending'")
+        keyfile=self.data_dir/'notification.key'
+        if not keyfile.exists():
+            if row is not None and row['password_cipher']:raise RuntimeError('Falta la clave de notificaciones. Restaura también notification.key desde la copia privada.')
+            try:
+                fd=os.open(keyfile,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+                with os.fdopen(fd,'wb') as stream:stream.write(Fernet.generate_key())
+            except FileExistsError:pass
+        self.cipher=Fernet(keyfile.read_bytes())
+        if os.name!='nt':keyfile.chmod(0o600)
+
+    def _settings(self):
+        with self.db() as con:row=con.execute('SELECT * FROM notification_settings WHERE id=1').fetchone()
+        config=json.loads(row['config']);config['revision']=row['revision']
+        config.setdefault('whatsapp_enabled',False);config.setdefault('whatsapp_phone','')
+        return config,row['password_cipher']
+
+    def get(self):
+        config,secret=self._settings();config['smtp']['password_set']=bool(secret)
+        return config
+
+    def save(self,body:NotificationSettings):
+        with self.lock:
+            old,cipher=self._settings();smtp=body.smtp
+            if body.whatsapp_enabled and not self.whatsapp_provider()['configured']:
+                raise NotificationError('Configura primero las variables OTI_WHATSAPP_* del proveedor.')
+            changed=(old['smtp']['host'],old['smtp']['username'])!=(smtp.host,smtp.username)
+            if smtp.clear_password or changed:cipher=''
+            if smtp.password:cipher=self.cipher.encrypt(smtp.password.encode()).decode()
+            if body.mode=='smtp' and smtp.username and not cipher:raise NotificationError('Escribe la contraseña para esta cuenta y servidor SMTP.')
+            config=body.model_dump(exclude={'smtp':{'password','clear_password'}})
+            with self.db() as con:
+                con.execute('UPDATE notification_settings SET config=?,password_cipher=?,revision=revision+1 WHERE id=1',(json.dumps(config,ensure_ascii=False),cipher))
+                con.execute("UPDATE notification_deliveries SET status='skipped',detail='Configuración modificada antes de enviar.',updated_at=? WHERE status='queued'",(time.time(),))
+        return self.get()
+
+    def deliveries(self,limit=12):
+        with self.db() as con:
+            rows=con.execute('SELECT id,created_at,updated_at,kind,mode,subject,status,attempts,detail,recipients FROM notification_deliveries ORDER BY id DESC LIMIT ?',(limit,)).fetchall()
+        return [dict(row,recipients=json.loads(row['recipients'])) for row in rows]
+
+    def status(self):
+        config,_=self._settings();rows=self.deliveries(1)
+        last={k:v for k,v in rows[0].items() if k!='recipients'} if rows else None
+        provider=self.whatsapp_provider()
+        return {'enabled':config['enabled'],'mode':config['mode'],'configured':config['mode']=='local' or bool(config['smtp']['host'] and config['smtp']['from_address']),'whatsapp_enabled':config['whatsapp_enabled'],'whatsapp_provider':provider['provider'],'whatsapp_configured':provider['configured'],'last_delivery':last}
+
+    @staticmethod
+    def whatsapp_provider():
+        provider=os.getenv('OTI_WHATSAPP_PROVIDER','').strip().lower()
+        if provider=='evolution':
+            configured=bool(os.getenv('OTI_WHATSAPP_API_URL') and os.getenv('OTI_WHATSAPP_API_TOKEN') and os.getenv('OTI_WHATSAPP_INSTANCE'))
+        elif provider=='twilio':
+            configured=bool(os.getenv('OTI_TWILIO_ACCOUNT_SID') and os.getenv('OTI_TWILIO_AUTH_TOKEN') and os.getenv('OTI_TWILIO_WHATSAPP_FROM'))
+        elif provider=='meta':
+            configured=bool(os.getenv('OTI_META_PHONE_NUMBER_ID') and os.getenv('OTI_META_ACCESS_TOKEN') and os.getenv('OTI_META_TEMPLATE_NAME'))
+        else:
+            provider=''
+            configured=False
+        return {'provider':provider,'configured':configured}
+
+    def _insert(self,con,config,kind,event_key,recipients,subject,body,mode=None):
+        now=time.time()
+        mode=mode or config['mode']
+        return con.execute('INSERT INTO notification_deliveries(created_at,updated_at,kind,event_key,revision,mode,recipients,subject,body,status,next_attempt) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(now,now,kind,event_key,config['revision'],mode,json.dumps(recipients),subject[:250],body[:50000],'queued',now)).lastrowid
+
+    def queue_test(self,recipient):
+        config,_=self._settings()
+        if recipient not in [r['email'] for r in config['recipients'] if r['active']]:raise NotificationError('Elige un destinatario activo de la configuración guardada.')
+        with self.db() as con:
+            con.execute('BEGIN IMMEDIATE')
+            if con.execute("SELECT count(*) FROM notification_deliveries WHERE kind='test' AND created_at>?",(time.time()-60,)).fetchone()[0]>=3:raise NotificationError('Espera un minuto antes de volver a probar el correo.')
+            return self._insert(con,config,'test','test',[recipient],'[DEMO OTI] Prueba de notificación','Mensaje de prueba del sistema OTI.\n\nNo corresponde a una incidencia real.\n\n'+('Entrega únicamente en el buzón local de Demostración.' if config['mode']=='local' else 'Se solicitó una prueba de entrega al servicio SMTP configurado.'))
+
+    def queue_whatsapp_test(self):
+        config,_=self._settings()
+        provider=self.whatsapp_provider()
+        if not provider['configured']:raise NotificationError('Configura el proveedor WhatsApp mediante variables OTI_WHATSAPP_* antes de probarlo.')
+        if not config['whatsapp_phone']:raise NotificationError('Guarda primero el número de destino de WhatsApp.')
+        with self.db() as con:
+            con.execute('BEGIN IMMEDIATE')
+            if con.execute("SELECT count(*) FROM notification_deliveries WHERE kind='whatsapp-test' AND created_at>?",(time.time()-60,)).fetchone()[0]>=3:
+                raise NotificationError('Espera un minuto antes de volver a probar WhatsApp.')
+            return self._insert(con,config,'whatsapp-test','whatsapp-test',[config['whatsapp_phone']],'Prueba de notificación OTI','Prueba de entrega WhatsApp del sistema OTI. No corresponde a una incidencia real.','whatsapp')
+    @staticmethod
+    def category(alert):
+        event=alert.labels.get('oti_event','')
+        if event in EVENTS:return event
+        name=alert.labels.get('alertname','').lower()
+        if 'cpu' in name:return 'cpu'
+        if 'temperatura' in name:return 'temperature'
+        if 'sin respuesta' in name or 'vencidas' in name:return 'unreachable'
+        return 'collection'
+
+    def receive(self,payload:GrafanaNotification):
+        with self.lock:
+            config,_=self._settings()
+            recipients=[r['email'] for r in config['recipients'] if r['active']]
+            whatsapp=config.get('whatsapp_enabled') and bool(config.get('whatsapp_phone'))
+            if not config['enabled'] or (not recipients and not whatsapp):return {'queued':0,'filtered':len(payload.alerts)}
+            queued=filtered=0
+            with self.db() as con:
+                con.execute('BEGIN IMMEDIATE')
+                for alert in payload.alerts:
+                    if self.category(alert) not in config['events'] or (alert.status=='resolved' and not config['notify_recovery']):filtered+=1;continue
+                    digest=hashlib.sha256(json.dumps({'labels':alert.labels,'fingerprint':alert.fingerprint,'starts':alert.startsAt,'status':alert.status},sort_keys=True).encode()).hexdigest()
+                    if con.execute('SELECT 1 FROM notification_deliveries WHERE event_key=? AND created_at>?',(digest,time.time()-60)).fetchone():continue
+                    title=' '.join(alert.labels.get('alertname','Alerta del sistema').split())[:150]
+                    state='Atención' if alert.status=='firing' else 'Recuperado'
+                    device=alert.labels.get('device',alert.labels.get('device_id','Sistema de recolección'))
+                    address=alert.labels.get('management_ip',alert.labels.get('ip','No indicada'))
+                    occurred=alert.startsAt or time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())
+                    body=('Equipo: '+device+'\nIP de gestión: '+address+'\nZona: '+alert.labels.get('faculty','No indicada')
+                          +'\nEstado: '+state+'\nMotivo: '+alert.annotations.get('summary',title)+'\nHora del evento: '+occurred)
+                    if recipients:
+                        self._insert(con,config,'alert',digest,recipients,'[OTI] '+state+' · '+title,body);queued+=1
+                    if whatsapp:
+                        self._insert(con,config,'alert',digest+'-whatsapp',[config['whatsapp_phone']],
+                                     '[OTI WhatsApp] '+state+' · '+title,body,'whatsapp');queued+=1
+            return {'queued':queued,'filtered':filtered}
+
+    def track_equipment_event(self,event_key,active,labels,summary):
+        now=time.time()
+        occurred=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime(now))
+        with self.lock:
+            with self.db() as con:
+                con.execute('BEGIN IMMEDIATE')
+                previous=con.execute('SELECT active,starts_at FROM notification_event_states WHERE event_key=?',(event_key,)).fetchone()
+                if previous and bool(previous['active'])==active:return {'queued':0,'filtered':1}
+                if previous is None and not active:
+                    con.execute('INSERT INTO notification_event_states(event_key,active,starts_at,updated_at) VALUES(?,0,?,?)',(event_key,occurred,now))
+                    return {'queued':0,'filtered':1}
+                starts_at=occurred if active or not previous else previous['starts_at']
+                con.execute('INSERT INTO notification_event_states(event_key,active,starts_at,updated_at) VALUES(?,?,?,?) ON CONFLICT(event_key) DO UPDATE SET active=excluded.active,starts_at=excluded.starts_at,updated_at=excluded.updated_at',(event_key,int(active),starts_at,now))
+            alert=GrafanaAlert(
+                status='firing' if active else 'resolved',
+                labels={**labels,'oti_event':'unreachable' if event_key.endswith(':unreachable') else 'cpu'},
+                annotations={'summary':summary},
+                startsAt=starts_at,
+                fingerprint=event_key,
+            )
+            return self.receive(GrafanaNotification(alerts=[alert]))
+
+    def active_event_states(self):
+        with self.db() as con:
+            rows=con.execute(
+                'SELECT event_key,starts_at,updated_at FROM notification_event_states WHERE active=1'
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    @staticmethod
+    def error_detail(error,mode='smtp'):
+        if mode=='whatsapp':
+            return 'El proveedor WhatsApp rechazó o no recibió el mensaje. Revisa credenciales, número, plantilla y conexión.'
+        if isinstance(error,smtplib.SMTPAuthenticationError):return 'El servidor rechazó la autenticación. Revisa la cuenta y sus permisos de envío.'
+        if isinstance(error,ssl.SSLError):return 'No se pudo verificar la conexión cifrada con el servidor de correo.'
+        if isinstance(error,smtplib.SMTPRecipientsRefused):return 'El servidor rechazó los destinatarios. Revisa las direcciones y sus permisos.'
+        if isinstance(error,smtplib.SMTPNotSupportedError):return 'El servidor no admite el cifrado o la autenticación seleccionados.'
+        if isinstance(error,InvalidToken):return 'No se pudo abrir la clave SMTP. Restaura la configuración y su clave privada.'
+        if isinstance(error,(OSError,socket.timeout,smtplib.SMTPServerDisconnected)):return 'No se pudo conectar o completar la entrega. Se volverá a intentar si corresponde.'
+        return 'El servicio de correo rechazó la entrega. Revisa su configuración.'
+
+    def _send(self,config,cipher,job):
+        if job['mode']=='whatsapp':
+            self._send_whatsapp(job)
+            return False
+        smtp=config['smtp'];local=job['mode']=='local'
+        msg=EmailMessage();msg['Subject']=job['subject']
+        sender='grafana-demo@example.test' if local else smtp['from_address']
+        msg['From']=formataddr(('OTI · DEMOSTRACIÓN LOCAL' if local else smtp['from_name'],sender))
+        recipients=json.loads(job['recipients']);msg['To']=', '.join(recipients)
+        msg['Message-ID']=f"<oti-notification-{job['id']}@{sender.rsplit('@',1)[1]}>"
+        msg['Date']=formatdate(localtime=False)
+        msg.set_content(job['body'])
+        context=ssl.create_default_context()
+        if local:client=smtplib.SMTP(self.local_host,self.local_port,timeout=8)
+        elif smtp['security']=='tls':client=smtplib.SMTP_SSL(smtp['host'],smtp['port'],timeout=8,context=context)
+        else:client=smtplib.SMTP(smtp['host'],smtp['port'],timeout=8)
+        with client:
+            client.ehlo()
+            if not local and smtp['security']=='starttls':client.starttls(context=context);client.ehlo()
+            if not local and smtp['username']:
+                password=self.cipher.decrypt(cipher.encode()).decode() if cipher else ''
+                client.login(smtp['username'],password)
+            rejected=client.send_message(msg,from_addr=sender,to_addrs=recipients)
+        return bool(rejected)
+
+    @staticmethod
+    def _send_whatsapp(job):
+        provider=os.getenv('OTI_WHATSAPP_PROVIDER','').strip().lower()
+        if not NotificationService.whatsapp_provider()['configured']:
+            raise ValueError('Faltan variables de configuración WhatsApp.')
+        phone=json.loads(job['recipients'])[0]
+        body=job['body']
+        if provider=='evolution':
+            base=os.getenv('OTI_WHATSAPP_API_URL','').rstrip('/')
+            instance=os.getenv('OTI_WHATSAPP_INSTANCE','')
+            url=f'{base}/message/sendText/{instance}'
+            headers={'apikey':os.getenv('OTI_WHATSAPP_API_TOKEN',''),'Content-Type':'application/json'}
+            data=json.dumps({'number':phone.lstrip('+'),'text':body}).encode()
+            request=Request(url,data=data,headers=headers,method='POST')
+        elif provider=='twilio':
+            sid=os.getenv('OTI_TWILIO_ACCOUNT_SID','')
+            token=os.getenv('OTI_TWILIO_AUTH_TOKEN','')
+            url=f'https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json'
+            sender=os.getenv('OTI_TWILIO_WHATSAPP_FROM','')
+            data=urlencode({'From':sender,'To':'whatsapp:'+phone,'Body':body}).encode()
+            import base64
+            auth=base64.b64encode(f'{sid}:{token}'.encode()).decode()
+            request=Request(url,data=data,headers={'Authorization':'Basic '+auth,'Content-Type':'application/x-www-form-urlencoded'},method='POST')
+        elif provider=='meta':
+            number_id=os.getenv('OTI_META_PHONE_NUMBER_ID','')
+            token=os.getenv('OTI_META_ACCESS_TOKEN','')
+            version=os.getenv('OTI_META_GRAPH_VERSION','v22.0')
+            template=os.getenv('OTI_META_TEMPLATE_NAME','')
+            language=os.getenv('OTI_META_TEMPLATE_LANGUAGE','es')
+            url=f'https://graph.facebook.com/{version}/{number_id}/messages'
+            payload={'messaging_product':'whatsapp','to':phone.lstrip('+'),'type':'template',
+                     'template':{'name':template,'language':{'code':language},
+                                 'components':[{'type':'body','parameters':[{'type':'text','text':body[:1024]}]}]}}
+            request=Request(url,data=json.dumps(payload).encode(),
+                            headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method='POST')
+        else:
+            raise ValueError('No hay un proveedor WhatsApp configurado.')
+        with urlopen(request,timeout=10) as response:
+            response.read(4096)
+            if not 200<=response.status<300:
+                raise OSError('El proveedor no aceptó el mensaje.')
+
+    def deliver_one(self,ident=None):
+        with self.lock:
+            now=time.time()
+            with self.db() as con:
+                con.execute('BEGIN IMMEDIATE')
+                query="SELECT * FROM notification_deliveries WHERE status='queued' AND next_attempt<=?"
+                args=[now]
+                if ident is not None:query+=' AND id=?';args.append(ident)
+                job=con.execute(query+' ORDER BY id LIMIT 1',args).fetchone()
+                if job is None:return None
+                con.execute("UPDATE notification_deliveries SET status='sending',attempts=attempts+1,updated_at=? WHERE id=?",(now,job['id']))
+            config,cipher=self._settings();attempts=job['attempts']+1
+            if config['revision']!=job['revision']:status,detail='skipped','Configuración modificada antes de enviar.'
+            else:
+                try:
+                    partial=self._send(config,cipher,job)
+                    status='partial' if partial else 'sent'
+                    detail='El servidor rechazó algunas direcciones; no se reenvía automáticamente.' if partial else 'Recibido en el buzón local.' if job['mode']=='local' else 'Aceptado por el proveedor WhatsApp.' if job['mode']=='whatsapp' else 'Aceptado por el servidor SMTP. Comprueba la recepción en el buzón del destinatario.'
+                except (OSError,smtplib.SMTPException,ssl.SSLError,InvalidToken,UnicodeError,ValueError) as error:
+                    # SMTPException también hereda de OSError; distinguir 4xx de 5xx.
+                    if isinstance(error,smtplib.SMTPResponseException):transient=400<=error.smtp_code<500
+                    elif isinstance(error,smtplib.SMTPServerDisconnected):transient=True
+                    elif getattr(error,'code',None) is not None:transient=error.code==429 or 500<=error.code<600
+                    else:transient=isinstance(error,OSError) and not isinstance(error,(smtplib.SMTPException,ssl.SSLError))
+                    status='queued' if transient and attempts<3 else 'failed';detail=self.error_detail(error,job['mode'])
+            with self.db() as con:
+                con.execute('UPDATE notification_deliveries SET status=?,detail=?,updated_at=?,next_attempt=? WHERE id=?',(status,detail,time.time(),time.time()+min(60,15*attempts),job['id']))
+                # Conservar el historial reciente sin crecimiento ilimitado.
+                con.execute("DELETE FROM notification_deliveries WHERE id NOT IN (SELECT id FROM notification_deliveries ORDER BY id DESC LIMIT 500) AND status NOT IN ('queued','sending')")
+            return next((d for d in self.deliveries(500) if d['id']==job['id']),None)

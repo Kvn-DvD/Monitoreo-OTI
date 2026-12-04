@@ -1,0 +1,272 @@
+import json
+import sqlite3
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app import Settings, create_app
+
+PASSWORD = "Inventario-redes-2026!"
+
+
+@pytest.fixture
+def portal(tmp_path):
+    seed = tmp_path / "bootstrap.json"
+    seed.write_text(json.dumps({"users": [
+        {"username": "admin.test", "name": "Admin", "role": "admin", "password": PASSWORD},
+        {"username": "operator.test", "name": "Operator", "role": "operator", "password": PASSWORD},
+        {"username": "viewer.test", "name": "Viewer", "role": "viewer", "password": PASSWORD},
+    ]}), encoding="utf-8")
+    ap_payload = {
+        "Cisco-IOS-XE-wireless-access-point-oper:access-point-oper-data": {
+            "access-point": [{
+                "ap-name": "AP-Edificio-1", "ap-ip": "10.40.0.11", "ap-model": "C9115AXI",
+                "ap-state": "Registered", "client-count": 8,
+            }]
+        }
+    }
+
+    def upstream(request):
+        if request.url.path.endswith("access-point-oper-data"):
+            return httpx.Response(200, json=ap_payload)
+        if request.url.path == "/restconf/data":
+            return httpx.Response(200, json={"ok": True})
+        return httpx.Response(200, json={"ok": True})
+
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        bootstrap_file=seed,
+        testing=True,
+        feed_token="equipment-test-token",
+    )
+    app = create_app(settings, httpx.MockTransport(upstream))
+    with TestClient(app) as client:
+        yield client, settings
+
+
+def login(client, role="admin"):
+    response = client.post("/api/auth/login", json={"username": role + ".test", "password": PASSWORD})
+    assert response.status_code == 200
+    client.headers["X-CSRF-Token"] = response.json()["csrf"]
+
+
+def equipment_payload(**changes):
+    value = {
+        "name": "SW-Edificio-1",
+        "equipment_type": "Switch",
+        "role": "Acceso",
+        "vendor": "Cisco",
+        "model": "C9200",
+        "faculty": "FISI",
+        "management_ip": "10.40.0.2",
+        "subnet_or_vlan": "VLAN 40",
+        "monitoring_port": 443,
+        "protocol": "RESTCONF API",
+        "username": "reader",
+        "password": "equipo-secreto",
+    }
+    value.update(changes)
+    return value
+
+
+def test_equipment_crud_encrypts_credentials_and_preserves_omitted_secret(portal):
+    client, settings = portal
+    login(client)
+    created = client.post("/api/equipment", json=equipment_payload())
+    assert created.status_code == 201, created.text
+    item = created.json()
+    assert item["management_ip"] == "10.40.0.2"
+    assert item["subnet_or_vlan"] == "VLAN 40"
+    assert item["credentials_set"] and "secret_cipher" not in item and "username" not in item
+
+    with sqlite3.connect(settings.data_dir / "oti.sqlite3") as db:
+        ciphertext = db.execute("SELECT secret_cipher FROM equipment WHERE id=?", (item["id"],)).fetchone()[0]
+    assert "equipo-secreto" not in ciphertext
+
+    edited = equipment_payload(name="SW-Edificio-1A", password="")
+    response = client.put("/api/equipment/" + item["id"], json=edited)
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == "SW-Edificio-1A"
+    assert client.get("/api/equipment").json()["equipment"][0]["management_ip"] == "10.40.0.2"
+
+    assert client.delete("/api/equipment/" + item["id"]).status_code == 200
+    assert client.get("/api/equipment").json()["equipment"] == []
+
+
+def test_device_connection_test_checks_restconf_without_persisting(portal):
+    client, _ = portal
+    login(client)
+    response = client.post("/api/equipment/test-connection", json=equipment_payload())
+    assert response.status_code == 200
+    assert response.json()["available"] is True
+    assert "autenticada" in response.json()["message"]
+    assert client.get("/api/equipment").json()["equipment"] == []
+
+
+def test_snmp_inventory_accepts_vendor_oids_and_renders_metrics(portal):
+    client, settings = portal
+    login(client)
+    payload = equipment_payload(
+        protocol="SNMPv2c",
+        monitoring_port=161,
+        username="",
+        password="",
+        community="snmp-secret",
+        cpu_oid=".1.3.6.1.4.1.9.2.1.57.0",
+        temperature_oid="1.3.6.1.4.1.9.9.13.1.3.1.3.1",
+    )
+    created = client.post("/api/equipment", json=payload)
+    assert created.status_code == 201, created.text
+    config = (settings.data_dir / "telegraf.d" / "equipment.conf").read_text(encoding="utf-8")
+    assert 'name = "cpu_percent"' in config
+    assert 'oid = "1.3.6.1.4.1.9.2.1.57.0"' in config
+    assert 'name = "temperature_celsius"' in config
+    assert 'name = "interface"' in config
+    assert "snmp-secret" in config
+
+
+def test_snmp_oids_reject_non_numeric_values(portal):
+    client, _ = portal
+    login(client)
+    response = client.post("/api/equipment", json=equipment_payload(
+        protocol="SNMPv2c",
+        monitoring_port=161,
+        community="snmp-secret",
+        cpu_oid="1.3.6.invalid",
+    ))
+    assert response.status_code == 422
+
+
+def test_controller_sync_imports_ap_state_and_client_count(portal):
+    client, _ = portal
+    login(client)
+    controller = client.post("/api/controllers", json={
+        "name": "WLC principal",
+        "management_ip": "10.40.0.1",
+        "port": 443,
+        "username": "wlc-reader",
+        "password": "controller-secret",
+        "access_point_path": "/restconf/data/Cisco-IOS-XE-wireless-access-point-oper:access-point-oper-data",
+    })
+    assert controller.status_code == 201, controller.text
+    result = client.post("/api/controllers/" + controller.json()["id"] + "/sync", json={})
+    assert result.status_code == 200, result.text
+    assert result.json()["imported"] == 1
+    item = result.json()["devices"][0]
+    assert item["name"] == "AP-Edificio-1"
+    assert item["management_ip"] == "10.40.0.11"
+    assert item["model"] == "C9115AXI"
+    assert item["controller_state"] == "Registered"
+    assert item["connected_clients"] == 8
+    assert "secret_cipher" not in item
+    assert client.delete("/api/controllers/" + controller.json()["id"]).status_code == 409
+
+
+def test_equipment_writes_are_admin_only_and_csrf_protected(portal):
+    client, _ = portal
+    login(client, "operator")
+    assert client.post("/api/equipment", json=equipment_payload()).status_code == 403
+    login(client, "admin")
+    del client.headers["X-CSRF-Token"]
+    assert client.post("/api/equipment", json=equipment_payload()).status_code == 403
+
+
+def test_gnmi_is_default_and_generates_telegraf_subscriptions(portal):
+    client, settings = portal
+    login(client)
+    payload = {
+        "name": "SW-Core-gNMI",
+        "equipment_type": "Switch",
+        "role": "Core",
+        "vendor": "Cisco",
+        "model": "C9300",
+        "faculty": "FISI",
+        "management_ip": "10.40.0.10",
+        "subnet_or_vlan": "VLAN 40",
+        "username": "telemetry",
+        "password": "gnmi-secret-password",
+        "gnmi_tls_skip_verify": True,
+        "gnmi_sample_interval": 15,
+        "gnmi_paths": [
+            "openconfig:/system/state",
+            "openconfig:/components/component/cpu/utilization/state",
+            "openconfig:/system/memory/state",
+            "openconfig:/interfaces/interface/state",
+            "Cisco-IOS-XE-wireless-client-oper:/client-oper-data/common-oper-data",
+        ],
+    }
+    created = client.post("/api/equipment", json=payload)
+    assert created.status_code == 201, created.text
+    item = created.json()
+    assert item["protocol"] == "gNMI"
+    assert item["monitoring_port"] == 57400
+    assert item["gnmi_tls_skip_verify"] is True
+    assert item["gnmi_sample_interval"] == 15
+    assert len(item["gnmi_paths"]) == 5
+
+    config = (settings.data_dir / "telegraf.d" / "equipment.conf").read_text(encoding="utf-8")
+    assert "[[inputs.gnmi]]" in config
+    assert 'addresses = ["10.40.0.10:57400"]' in config
+    assert "insecure_skip_verify = true" in config
+    assert 'sample_interval = "15s"' in config
+    assert 'origin = "openconfig"' in config
+    assert 'path = "/components/component/cpu/utilization/state"' in config
+    assert 'origin = "Cisco-IOS-XE-wireless-client-oper"' in config
+    assert 'path = "/client-oper-data/common-oper-data"' in config
+
+
+def test_gnmi_rejects_invalid_subscription_paths(portal):
+    client, _ = portal
+    login(client)
+    response = client.post("/api/equipment", json=equipment_payload(
+        protocol="gNMI",
+        monitoring_port=9339,
+        gnmi_paths=["invalid path without slash"],
+    ))
+    assert response.status_code == 422
+
+
+def test_gnmi_connection_test_passes_skip_verify_and_timeout(portal, monkeypatch):
+    client, _ = portal
+    login(client)
+    captured = {}
+
+    class FakeGNMIClient:
+        def __init__(self, target, username="", password="", insecure=False, skip_verify=False, gnmi_timeout=5, **_):
+            captured["target"] = target
+            captured["username"] = username
+            captured["password"] = password
+            captured["insecure"] = insecure
+            captured["skip_verify"] = skip_verify
+            captured["gnmi_timeout"] = gnmi_timeout
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def capabilities(self):
+            return {"gnmi_version": "0.7.0", "supported_encodings": ["json_ietf"]}
+
+    import pygnmi.client
+    monkeypatch.setattr(pygnmi.client, "gNMIclient", FakeGNMIClient)
+
+    response = client.post("/api/equipment/test-connection", json=equipment_payload(
+        protocol="gNMI",
+        monitoring_port=9339,
+        gnmi_tls_skip_verify=True,
+    ))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["available"] is True
+    assert "sin verificación" in body["message"]
+    assert captured == {
+        "target": ("10.40.0.2", 9339),
+        "username": "reader",
+        "password": "equipo-secreto",
+        "insecure": False,
+        "skip_verify": True,
+        "gnmi_timeout": 5,
+    }

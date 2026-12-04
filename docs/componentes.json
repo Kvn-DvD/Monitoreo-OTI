@@ -1,0 +1,29 @@
+[
+  {
+    "name": "grafana",
+    "version": "13.3.0",
+    "license": "AGPL-3.0",
+    "repository": "https://github.com/grafana/grafana",
+    "url": "https://dl.grafana.com/grafana/release/13.3.0/grafana_13.3.0_40412481033_windows_amd64.tar.gz",
+    "sha256": "748358c29405b50b28c67792f264b5a49c07faf4c2c353b652db3ab751bb874d",
+    "executable": ".runtime\\grafana\\grafana-13.3.0\\bin\\grafana.exe"
+  },
+  {
+    "name": "prometheus",
+    "version": "3.16.0",
+    "license": "Apache-2.0",
+    "repository": "https://github.com/prometheus/prometheus",
+    "url": "https://github.com/prometheus/prometheus/releases/download/v3.16.0/prometheus-3.16.0.windows-amd64.zip",
+    "sha256": "89c03c2f24400fb58668440b6d7226f68564acda27d657e77acfbda42be32cb3",
+    "executable": ".runtime\\prometheus\\prometheus-3.16.0.windows-amd64\\prometheus.exe"
+  },
+  {
+    "name": "telegraf",
+    "version": "1.40.3",
+    "license": "MIT",
+    "repository": "https://github.com/influxdata/telegraf",
+    "url": "https://dl.influxdata.com/telegraf/releases/telegraf-1.40.3_windows_amd64.zip",
+    "sha256": "273867d9bb070625b8fc8627f3189899b1221c2c6540dd98f6e526108a89c9c3",
+    "executable": ".runtime\\telegraf\\telegraf-1.40.3\\telegraf.exe"
+  }
+]

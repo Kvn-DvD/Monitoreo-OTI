@@ -1,0 +1,19 @@
+{
+  "apiVersion": 1,
+  "providers": [
+    {
+      "name": "oti-local",
+      "orgId": 1,
+      "folder": "OTI · Ciudad Universitaria",
+      "folderUid": "oti-campus-folder",
+      "type": "file",
+      "disableDeletion": true,
+      "updateIntervalSeconds": 10,
+      "allowUiUpdates": true,
+      "options": {
+        "path": "${OTI_DASHBOARDS_DIR}",
+        "foldersFromFilesStructure": false
+      }
+    }
+  ]
+}

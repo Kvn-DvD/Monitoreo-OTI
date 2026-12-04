@@ -1,0 +1,196 @@
+{
+  "uid": "oti-alertas",
+  "title": "Alertas · DEMO",
+  "description": "Versión de desarrollo OTI/UNSM. Métricas simuladas; no representa el estado real de la universidad.",
+  "tags": [
+    "OTI",
+    "DEMO",
+    "Ciudad Universitaria"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m"
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "facultad",
+        "label": "Facultad / zona demo",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "oti-prometheus"
+        },
+        "definition": "label_values(oti_device_reachable{mode=\"demo\"}, faculty)",
+        "query": {
+          "query": "label_values(oti_device_reachable{mode=\"demo\"}, faculty)",
+          "refId": "PrometheusVariableQueryEditor-VariableQuery"
+        },
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "Todas",
+          "value": "$__all"
+        },
+        "options": []
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [
+    {
+      "title": "Inicio",
+      "type": "link",
+      "url": "/d/oti-campus/ciudad-universitaria?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Switches",
+      "type": "link",
+      "url": "/d/oti-switches/switches?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Puntos Wi-Fi",
+      "type": "link",
+      "url": "/d/oti-aps/puntos-wifi?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Detalle de equipo",
+      "type": "link",
+      "url": "/d/oti-equipo/equipo?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Alertas",
+      "type": "link",
+      "url": "/d/oti-alertas/alertas?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Arquitectura",
+      "type": "link",
+      "url": "/d/oti-arquitectura/arquitectura?orgId=1&refresh=5s&kiosk",
+      "targetBlank": false,
+      "includeVars": false,
+      "keepTime": true,
+      "icon": "dashboard"
+    },
+    {
+      "title": "Probar escenarios y correo",
+      "type": "link",
+      "url": "http://127.0.0.1:8765/",
+      "targetBlank": true,
+      "icon": "external link"
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "",
+      "type": "text",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 7
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "## Alertas y notificaciones\n**UNSM · Oficina de Tecnologías de la Información**  /  Ciudad Universitaria\n\nReglas de ejemplo para revisar con la OTI antes de usar equipos reales.\n\n🟠 **DEMOSTRACIÓN LOCAL · Todas las métricas y ubicaciones de los ocho equipos son simuladas.**\n\n[Inicio](/d/oti-campus/ciudad-universitaria?refresh=5s&kiosk) · [Switches](/d/oti-switches/switches?refresh=5s&kiosk) · [Puntos Wi-Fi](/d/oti-aps/puntos-wifi?refresh=5s&kiosk) · [Detalle de equipo](/d/oti-equipo/equipo?refresh=5s&kiosk) · [Alertas](/d/oti-alertas/alertas?refresh=5s&kiosk) · [Arquitectura](/d/oti-arquitectura/arquitectura?refresh=5s&kiosk)"
+      }
+    },
+    {
+      "id": 2,
+      "title": "Cómo probarlas",
+      "type": "text",
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 10,
+        "h": 10
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "1. Abre **[Escenarios y correo local](http://127.0.0.1:8765/)**.\n2. Activa CPU alta, temperatura alta o equipo sin respuesta.\n3. Espera aproximadamente un minuto.\n4. Revisa el buzón local y vuelve a estado normal.\n\n**Los mensajes se reciben únicamente en un buzón de pruebas de este equipo. No se envían a correos institucionales.**"
+      }
+    },
+    {
+      "id": 3,
+      "title": "Alertas de demostración",
+      "type": "alertlist",
+      "gridPos": {
+        "x": 10,
+        "y": 7,
+        "w": 14,
+        "h": 10
+      },
+      "options": {
+        "viewMode": "list",
+        "groupMode": "default",
+        "maxItems": 20,
+        "sortOrder": 1,
+        "dashboardAlerts": false,
+        "alertName": "",
+        "alertInstanceLabelFilter": "{mode=\"demo\"}",
+        "stateFilter": {
+          "firing": true,
+          "pending": true,
+          "noData": true,
+          "error": true,
+          "normal": false
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Reglas iniciales · requieren aprobación",
+      "type": "text",
+      "gridPos": {
+        "x": 0,
+        "y": 17,
+        "w": 24,
+        "h": 9
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "| Situación | Criterio del prototipo | Mensaje |\n|---|---|---|\n| CPU elevada | Más de 80 % durante 30 s | Revisar carga del equipo |\n| Temperatura elevada | Más de 70 °C durante 30 s | Verificar lectura y condiciones del equipo |\n| Sin comunicación | No responde durante 30 s | Equipo inaccesible; causa pendiente |\n| Lecturas vencidas | Última lectura supera 30 s | Revisar comunicación y colector |\n\nLos umbrales son de demostración. Una pérdida de comunicación no demuestra un corte eléctrico."
+      }
+    }
+  ]
+}

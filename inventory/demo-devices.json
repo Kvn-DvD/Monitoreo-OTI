@@ -1,0 +1,90 @@
+[
+  {
+    "id": "core-demo-01",
+    "name": "Core demo 01",
+    "role": "Core",
+    "faculty": "Data Center",
+    "vendor": "Cisco",
+    "model": "N9K · referencia",
+    "ports": 48,
+    "cpu": true,
+    "temp": true
+  },
+  {
+    "id": "core-demo-02",
+    "name": "Core demo 02",
+    "role": "Core",
+    "faculty": "Data Center",
+    "vendor": "Cisco",
+    "model": "N9K · referencia",
+    "ports": 48,
+    "cpu": true,
+    "temp": true
+  },
+  {
+    "id": "sw-demo-01",
+    "name": "Distribución demo FISI",
+    "role": "Distribución",
+    "faculty": "FISI · demo",
+    "vendor": "Cisco",
+    "model": "C9300 · referencia",
+    "ports": 48,
+    "cpu": true,
+    "temp": true
+  },
+  {
+    "id": "sw-demo-02",
+    "name": "Distribución demo FICA",
+    "role": "Distribución",
+    "faculty": "FICA · demo",
+    "vendor": "Cisco",
+    "model": "C9300 · referencia",
+    "ports": 24,
+    "cpu": true,
+    "temp": true
+  },
+  {
+    "id": "ap-demo-01",
+    "name": "AP demo Alumnos",
+    "role": "AP",
+    "faculty": "FISI · demo",
+    "vendor": "Cisco",
+    "model": "Por verificar",
+    "ports": 0,
+    "cpu": true,
+    "temp": false
+  },
+  {
+    "id": "ap-demo-02",
+    "name": "AP demo Administrativo",
+    "role": "AP",
+    "faculty": "FISI · demo",
+    "vendor": "TP-Link",
+    "model": "Omada · demostración",
+    "ports": 0,
+    "cpu": true,
+    "temp": false
+  },
+  {
+    "id": "ap-demo-03",
+    "name": "AP demo Aula",
+    "role": "AP",
+    "faculty": "FICA · demo",
+    "vendor": "Huawei",
+    "model": "Por verificar",
+    "ports": 0,
+    "cpu": false,
+    "temp": false
+  },
+  {
+    "id": "ap-demo-04",
+    "name": "AP demo Biblioteca",
+    "role": "AP",
+    "faculty": "FICA · demo",
+    "vendor": "Cisco",
+    "model": "Por verificar",
+    "ports": 0,
+    "cpu": true,
+    "temp": false
+  }
+]

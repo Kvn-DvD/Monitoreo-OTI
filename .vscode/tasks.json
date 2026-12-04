@@ -1,0 +1,41 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "OTI v2 · iniciar local",
+      "type": "shell",
+      "command": "./INICIAR_LOCAL.cmd",
+      "problemMatcher": []
+    },
+    {
+      "label": "OTI v2 · iniciar Docker",
+      "type": "shell",
+      "command": "./INICIAR_DOCKER.cmd",
+      "problemMatcher": []
+    },
+    {
+      "label": "OTI v2 · detener",
+      "type": "shell",
+      "command": "./DETENER.cmd",
+      "problemMatcher": []
+    },
+    {
+      "label": "OTI v2 · actualizar Docker",
+      "type": "shell",
+      "command": "./ACTUALIZAR_DOCKER.cmd",
+      "problemMatcher": []
+    },
+    {
+      "label": "OTI v2 · respaldar Docker",
+      "type": "shell",
+      "command": "./RESPALDAR_DOCKER.cmd",
+      "problemMatcher": []
+    },
+    {
+      "label": "OTI v2 · verificar Docker",
+      "type": "shell",
+      "command": "./VERIFICAR_DOCKER.cmd",
+      "problemMatcher": []
+    }
+  ]
+}

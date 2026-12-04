@@ -1,0 +1,224 @@
+{
+  "fuente": "SWITCHES.xlsx, hoja Table 1",
+  "referencias_gestion": 24,
+  "referencias_core": 2,
+  "aviso": "No es un conteo físico validado. Sin direcciones internas ni credenciales.",
+  "referencias": [
+    {
+      "referencia": "SW-01",
+      "filas_fuente": "2-3",
+      "gabinete": "No consignado",
+      "ubicacion_transcrita": "Data Center",
+      "modelo_transcrito": "No consignado",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-02",
+      "filas_fuente": "4",
+      "gabinete": "No consignado",
+      "ubicacion_transcrita": "Data Center",
+      "modelo_transcrito": "N9K-C93180YC",
+      "core_indicado": true,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-03",
+      "filas_fuente": "5",
+      "gabinete": "No consignado",
+      "ubicacion_transcrita": "Data Center",
+      "modelo_transcrito": "N9K-C93180YC",
+      "core_indicado": true,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-04",
+      "filas_fuente": "6",
+      "gabinete": "No consignado",
+      "ubicacion_transcrita": "DataCenter",
+      "modelo_transcrito": "SW-C9300-48P",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-05",
+      "filas_fuente": "7",
+      "gabinete": "GDS02",
+      "ubicacion_transcrita": "FICA-B",
+      "modelo_transcrito": "SW-C930048P",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-06",
+      "filas_fuente": "8-9",
+      "gabinete": "GDS07",
+      "ubicacion_transcrita": "FIAI-B",
+      "modelo_transcrito": "SW-C9300-48P",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-07",
+      "filas_fuente": "10-11",
+      "gabinete": "GDS12",
+      "ubicacion_transcrita": "FMED",
+      "modelo_transcrito": "SW-C930048P",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-08",
+      "filas_fuente": "12-13",
+      "gabinete": "GDS18",
+      "ubicacion_transcrita": "CENMED",
+      "modelo_transcrito": "SW-C930048P",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-09",
+      "filas_fuente": "14-15",
+      "gabinete": "GDS17",
+      "ubicacion_transcrita": "FISIBLQ1",
+      "modelo_transcrito": "SW-C930048P",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-10",
+      "filas_fuente": "16-17",
+      "gabinete": "GDS15",
+      "ubicacion_transcrita": "FCE",
+      "modelo_transcrito": "SW-C9300-48P",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-11",
+      "filas_fuente": "18-19",
+      "gabinete": "GDS14",
+      "ubicacion_transcrita": "FCS",
+      "modelo_transcrito": "SW-C9J0048P",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-12",
+      "filas_fuente": "20-21",
+      "gabinete": "No consignado",
+      "ubicacion_transcrita": "Data Center",
+      "modelo_transcrito": "No consignado",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-13",
+      "filas_fuente": "22-23",
+      "gabinete": "GDS03",
+      "ubicacion_transcrita": "FICLAB",
+      "modelo_transcrito": "SW-C9300-24P",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-14",
+      "filas_fuente": "24-25",
+      "gabinete": "GDS08",
+      "ubicacion_transcrita": "FIAILAB",
+      "modelo_transcrito": "SW-C9300-24P  1",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-15",
+      "filas_fuente": "26-27",
+      "gabinete": "GDS09",
+      "ubicacion_transcrita": "VIDEOCONF",
+      "modelo_transcrito": "SW-C9300-24P  1",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-16",
+      "filas_fuente": "28-29",
+      "gabinete": "No consignado",
+      "ubicacion_transcrita": "Data Center",
+      "modelo_transcrito": "No consignado",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-17",
+      "filas_fuente": "30-31",
+      "gabinete": "No consignado",
+      "ubicacion_transcrita": "Data Center",
+      "modelo_transcrito": "No consignado",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-18",
+      "filas_fuente": "32",
+      "gabinete": "GDS16",
+      "ubicacion_transcrita": "FISIBLQ2",
+      "modelo_transcrito": "SW-C9300-24P  1",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-19",
+      "filas_fuente": "33-34",
+      "gabinete": "GDS05",
+      "ubicacion_transcrita": "FCA",
+      "modelo_transcrito": "SW—C9300-24P  1",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-20",
+      "filas_fuente": "35-36",
+      "gabinete": "GDS01",
+      "ubicacion_transcrita": "FDA-LAB-B",
+      "modelo_transcrito": "SW-C9300-24P",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-21",
+      "filas_fuente": "37-38",
+      "gabinete": "GDS19",
+      "ubicacion_transcrita": "FCS",
+      "modelo_transcrito": "SW-C9300-24P",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-22",
+      "filas_fuente": "39-40",
+      "gabinete": "GDS01",
+      "ubicacion_transcrita": "OTI",
+      "modelo_transcrito": "No consignado",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-23",
+      "filas_fuente": "41-42",
+      "gabinete": "No consignado",
+      "ubicacion_transcrita": "No consignada",
+      "modelo_transcrito": "No consignado",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    },
+    {
+      "referencia": "SW-24",
+      "filas_fuente": "43-44",
+      "gabinete": "GDS20",
+      "ubicacion_transcrita": "Fac. Drecho",
+      "modelo_transcrito": "SW-C9300-24P  1",
+      "core_indicado": false,
+      "estado": "Pendiente de validación física; no conectado al prototipo"
+    }
+  ]
+}

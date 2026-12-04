@@ -1,0 +1,339 @@
+{
+  "apiVersion": 1,
+  "groups": [
+    {
+      "orgId": 1,
+      "name": "OTI · Alertas operativas",
+      "folder": "OTI · Ciudad Universitaria",
+      "interval": "10s",
+      "rules": [
+        {
+          "uid": "oti-cpu-demo",
+          "title": "CPU elevada",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 120,
+                "to": 0
+              },
+              "datasourceUid": "oti-prometheus",
+              "model": {
+                "expr": "oti_device_cpu_percent{mode=\"real\"}",
+                "refId": "A",
+                "instant": true,
+                "range": false,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "C",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        80
+                      ]
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "C"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "30s",
+          "annotations": {
+            "summary": "CPU elevada en {{ $labels.device }}",
+            "description": "Revisa las lecturas recientes del equipo y confirma el estado por un segundo canal."
+          },
+          "labels": {
+            "mode": "real",
+            "severity": "warning",
+            "oti_event": "cpu"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "oti-temp-demo",
+          "title": "Temperatura elevada",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 120,
+                "to": 0
+              },
+              "datasourceUid": "oti-prometheus",
+              "model": {
+                "expr": "oti_device_temperature_celsius{mode=\"real\"}",
+                "refId": "A",
+                "instant": true,
+                "range": false,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "C",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        70
+                      ]
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "C"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "30s",
+          "annotations": {
+            "summary": "Temperatura elevada en {{ $labels.device }}",
+            "description": "Revisa las lecturas recientes del equipo y confirma el estado por un segundo canal."
+          },
+          "labels": {
+            "mode": "real",
+            "severity": "warning",
+            "oti_event": "temperature"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "oti-down-demo",
+          "title": "Equipo sin respuesta",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 120,
+                "to": 0
+              },
+              "datasourceUid": "oti-prometheus",
+              "model": {
+                "expr": "1-oti_device_reachable{mode=\"real\"}",
+                "refId": "A",
+                "instant": true,
+                "range": false,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "C",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.5
+                      ]
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "C"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "30s",
+          "annotations": {
+            "summary": "Sin respuesta: {{ $labels.device }}",
+            "description": "Revisa las lecturas recientes del equipo y confirma el estado por un segundo canal."
+          },
+          "labels": {
+            "mode": "real",
+            "severity": "warning",
+            "oti_event": "unreachable"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "oti-colector-demo",
+          "title": "Colector inaccesible",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 120,
+                "to": 0
+              },
+              "datasourceUid": "oti-prometheus",
+              "model": {
+                "expr": "1-up{job=\"oti-telegraf\"}",
+                "refId": "A",
+                "instant": true,
+                "range": false,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "C",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.5
+                      ]
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "C"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "30s",
+          "annotations": {
+            "summary": "Prometheus no puede consultar a Telegraf",
+            "description": "Revisa las lecturas recientes del equipo y confirma el estado por un segundo canal."
+          },
+          "labels": {
+            "mode": "real",
+            "severity": "warning",
+            "oti_event": "collection"
+          },
+          "isPaused": false
+        }
+      ]
+    }
+  ],
+  "contactPoints": [
+    {
+      "orgId": 1,
+      "name": "Notificaciones OTI",
+      "receivers": [
+        {
+          "uid": "oti-portal-notifications",
+          "type": "webhook",
+          "settings": {
+            "url": "${OTI_NOTIFICATION_URL}",
+            "httpMethod": "POST",
+            "authorization_scheme": "Bearer",
+            "authorization_credentials": "${OTI_FEED_TOKEN}",
+            "maxAlerts": "100"
+          },
+          "disableResolveMessage": false
+        }
+      ]
+    }
+  ],
+  "policies": [
+    {
+      "orgId": 1,
+      "receiver": "Notificaciones OTI",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5s",
+      "group_interval": "15s",
+      "repeat_interval": "4h"
+    }
+  ],
+  "deleteContactPoints": [
+    {
+      "orgId": 1,
+      "uid": "oti-local-email"
+    }
+  ]
+}

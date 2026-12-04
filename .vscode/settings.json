@@ -1,0 +1,5 @@
+{
+  "files.exclude": {"**/.runtime": true,"**/data": true,"**/logs": true,"**/__pycache__": true},
+  "search.exclude": {"**/.runtime": true,"**/data": true,"**/logs": true},
+  "files.encoding": "utf8"
+}
