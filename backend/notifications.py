@@ -66,7 +66,7 @@ class NotificationSettings(BaseModel):
     @classmethod
     def valid_phone(cls,value):
         value=value.strip()
-        if value and not re.fullmatch(r'\+[1-9][0-9]{7,14}',value):
+        if value and not re.fullmatch(r'\+[1-9][0-9]{6,14}',value):
             raise ValueError('Usa un número WhatsApp internacional, por ejemplo +51987654321.')
         return value
     @model_validator(mode='after')
