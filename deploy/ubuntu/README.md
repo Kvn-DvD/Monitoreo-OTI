@@ -45,6 +45,10 @@ El acceso inicial permanece en **http://127.0.0.1:8080/** dentro de la VM. La OT
 
 Iniciar sesión con las cuentas conservadas, revisar las gráficas y ejecutar una incidencia de prueba. Las contraseñas cambiadas en la aplicación se conservan en la base de usuarios; el archivo de contraseñas iniciales puede no reflejar esos cambios.
 
+## Vincular WhatsApp (Evolution API)
+
+El servicio `evolution-api` escucha solo en `127.0.0.1:8081`. Con un túnel SSH `-L 8081:127.0.0.1:8081` abre `http://127.0.0.1:8081/manager` en tu estación, entra con la clave `OTI_WHATSAPP_API_TOKEN` y crea la instancia `oti-monitoreo` (o la definida en `OTI_WHATSAPP_INSTANCE`) para escanear el QR. La app usa la URL interna `http://evolution-api:8080`; no hay que cambiar nada en la interfaz.
+
 ## Dirección institucional y conservación de métricas
 
 Los parámetros están en .runtime/v2/docker.env. La preparación conserva los valores existentes. Ejemplos para el administrador, una vez que la OTI disponga del nombre y del acceso HTTPS:
