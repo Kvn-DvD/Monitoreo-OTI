@@ -75,7 +75,6 @@ class NotificationSettings(BaseModel):
         if len(addresses)!=len(set(addresses)):raise ValueError('Hay destinatarios repetidos.')
         if self.enabled and not any(r.active for r in self.recipients):raise ValueError('Agrega al menos un destinatario activo o desactiva los avisos.')
         if self.mode=='smtp' and (not self.smtp.host or not self.smtp.from_address):raise ValueError('Completa el servidor y la dirección del remitente para el envío real.')
-        if self.whatsapp_enabled and not self.whatsapp_phone:raise ValueError('Indica el número de destino de WhatsApp.')
         return self
 
 class TestMail(BaseModel):
@@ -162,9 +161,31 @@ class NotificationService:
             if smtp.password:cipher=self.cipher.encrypt(smtp.password.encode()).decode()
             if body.mode=='smtp' and smtp.username and not cipher:raise NotificationError('Escribe la contraseña para esta cuenta y servidor SMTP.')
             config=body.model_dump(exclude={'smtp':{'password','clear_password'}})
+            # El número solo se administra al vincular WhatsApp; un formulario
+            # antiguo no debe borrar el número ya vinculado.
+            if not config.get('whatsapp_phone'):config['whatsapp_phone']=old.get('whatsapp_phone','')
+            if config['whatsapp_enabled'] and not config['whatsapp_phone']:
+                raise NotificationError('Vincula un número de WhatsApp antes de activar este canal.')
             with self.db() as con:
                 con.execute('UPDATE notification_settings SET config=?,password_cipher=?,revision=revision+1 WHERE id=1',(json.dumps(config,ensure_ascii=False),cipher))
                 con.execute("UPDATE notification_deliveries SET status='skipped',detail='Configuración modificada antes de enviar.',updated_at=? WHERE status='queued'",(time.time(),))
+        return self.get()
+
+    def set_whatsapp_phone(self,phone:str,enabled:bool|None=None):
+        """Guarda el único número activo. Reemplaza el anterior y descarta su cola."""
+        phone=(phone or '').strip()
+        if phone and not re.fullmatch(r'\+[1-9][0-9]{6,14}',phone):
+            raise NotificationError('Usa un número WhatsApp internacional, por ejemplo +51987654321.')
+        with self.lock:
+            config,_=self._settings()
+            previous=config.get('whatsapp_phone','')
+            if enabled is not None:config['whatsapp_enabled']=bool(enabled)
+            if not phone:config['whatsapp_enabled']=False
+            config['whatsapp_phone']=phone
+            with self.db() as con:
+                con.execute('UPDATE notification_settings SET config=? WHERE id=1',(json.dumps(config,ensure_ascii=False),))
+                if previous!=phone:
+                    con.execute("UPDATE notification_deliveries SET status='skipped',detail=?,updated_at=? WHERE status IN ('queued','sending') AND mode='whatsapp'",('Número de WhatsApp reemplazado antes de enviar.',time.time()))
         return self.get()
 
     def deliveries(self,limit=12):
@@ -176,7 +197,7 @@ class NotificationService:
         config,_=self._settings();rows=self.deliveries(1)
         last={k:v for k,v in rows[0].items() if k!='recipients'} if rows else None
         provider=self.whatsapp_provider()
-        return {'enabled':config['enabled'],'mode':config['mode'],'configured':config['mode']=='local' or bool(config['smtp']['host'] and config['smtp']['from_address']),'whatsapp_enabled':config['whatsapp_enabled'],'whatsapp_provider':provider['provider'],'whatsapp_configured':provider['configured'],'last_delivery':last}
+        return {'enabled':config['enabled'],'mode':config['mode'],'configured':config['mode']=='local' or bool(config['smtp']['host'] and config['smtp']['from_address']),'whatsapp_enabled':config['whatsapp_enabled'],'whatsapp_phone':config.get('whatsapp_phone',''),'whatsapp_provider':provider['provider'],'whatsapp_configured':provider['configured'],'last_delivery':last}
 
     @staticmethod
     def whatsapp_provider():
@@ -209,7 +230,7 @@ class NotificationService:
         config,_=self._settings()
         provider=self.whatsapp_provider()
         if not provider['configured']:raise NotificationError('Configura el proveedor WhatsApp mediante variables OTI_WHATSAPP_* antes de probarlo.')
-        if not config['whatsapp_phone']:raise NotificationError('Guarda primero el número de destino de WhatsApp.')
+        if not config['whatsapp_phone']:raise NotificationError('Vincula primero un número de WhatsApp desde la interfaz.')
         with self.db() as con:
             con.execute('BEGIN IMMEDIATE')
             if con.execute("SELECT count(*) FROM notification_deliveries WHERE kind='whatsapp-test' AND created_at>?",(time.time()-60,)).fetchone()[0]>=3:

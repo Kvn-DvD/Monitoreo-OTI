@@ -14,7 +14,7 @@ Las copias quedan en **.runtime/v2/backups/FECHA_UTC/**. Cada carpeta completa c
 
 **La copia contiene inventario, credenciales cifradas y claves privadas. No publicarla ni mezclarla con el ZIP compartible de fuentes.** La restauración debe conservar `oti.sqlite3`, `equipment.key` y `notification.key` del mismo conjunto; sin esas claves las credenciales guardadas no se pueden recuperar. Los hashes permiten comprobar que los archivos llegaron completos; no sustituyen el traslado por un medio privado autorizado.
 
-Los volúmenes `evolution-db-data` y `evolution-instances` (sesión de WhatsApp) no forman parte de la copia de `docker_ops.py`: tras restaurar en otra VM hay que volver a vincular la instancia escaneando el código QR de Evolution API.
+Los volúmenes `evolution-db-data` y `evolution-instances` (sesión de WhatsApp) no forman parte de la copia de `docker_ops.py`: tras restaurar en otra VM hay que volver a vincular el número desde **Notificaciones → WhatsApp → Vincular WhatsApp**.
 
 ## 2. Preparar la VM
 
@@ -47,7 +47,15 @@ Iniciar sesión con las cuentas conservadas, revisar las gráficas y ejecutar un
 
 ## Vincular WhatsApp (Evolution API)
 
-El servicio `evolution-api` escucha solo en `127.0.0.1:8081`. Con un túnel SSH `-L 8081:127.0.0.1:8081` abre `http://127.0.0.1:8081/manager` en tu estación, entra con la clave `OTI_WHATSAPP_API_TOKEN` y crea la instancia `oti-monitoreo` (o la definida en `OTI_WHATSAPP_INSTANCE`) para escanear el QR. La app usa la URL interna `http://evolution-api:8080`; no hay que cambiar nada en la interfaz.
+La vinculación se hace **desde la interfaz web**, sin abrir puertos ni túneles:
+
+1. Entra como administrador y abre **Notificaciones**.
+2. En la sección **WhatsApp**, pulsa **Vincular WhatsApp** (o **Cambiar número** si ya hay uno).
+3. Acepta el aviso de reemplazo: se cierra la sesión anterior y se elimina el número registrado.
+4. Escanea el código QR con WhatsApp → **Dispositivos vinculados** → **Vincular un dispositivo**. La ventana se cierra sola al conectar.
+5. El número detectado se guarda como el único destino de alertas y de la prueba **Probar WhatsApp**. Para retirarlo, usa **Desvincular**.
+
+El servicio `evolution-api` sigue escuchando solo en `127.0.0.1:8081` para diagnóstico. La app usa la URL interna `http://evolution-api:8080` y nunca expone el contenedor a la red.
 
 ## Dirección institucional y conservación de métricas
 

@@ -219,3 +219,25 @@ def test_equipment_event_transitions_queue_only_on_state_changes(portal):
     assert len(deliveries)==2
     assert any('Atención' in job['subject'] for job in deliveries)
     assert any('Recuperado' in job['subject'] for job in deliveries)
+
+def test_whatsapp_link_status_and_unlink_keep_a_single_number(portal,monkeypatch):
+    import backend.app as app_module
+    c,service,_=portal;login(c)
+    linked={'provider':'evolution','configured':True,'instance':'oti-test','state':'CONNECTED','phone':'+51992673082','qr':None,'detail':None}
+    monkeypatch.setattr(app_module.EvolutionClient,'status',lambda self:dict(linked))
+    response=c.get('/api/whatsapp/status')
+    assert response.status_code==200 and response.json()['phone']=='+51992673082'
+    saved=service.get()
+    assert saved['whatsapp_phone']=='+51992673082' and saved['whatsapp_enabled'] is True
+    service.set_whatsapp_phone('+51987654321',enabled=True)
+    monkeypatch.setattr(app_module.EvolutionClient,'link',lambda self:{**linked,'state':'SCAN_QR','phone':None,'qr':'data:image/png;base64,AAA'})
+    response=c.post('/api/whatsapp/vincular',json={})
+    assert response.status_code==200 and response.json()['qr'].startswith('data:image/png')
+    assert service.get()['whatsapp_phone']=='' and service.get()['whatsapp_enabled'] is False
+    monkeypatch.setattr(app_module.EvolutionClient,'unlink',lambda self:{**linked,'state':'DISCONNECTED','phone':None})
+    assert c.post('/api/whatsapp/desvincular',json={}).status_code==200
+    assert service.get()['whatsapp_phone']==''
+    login(c,'operator')
+    assert c.get('/api/whatsapp/status').status_code==403
+    assert c.post('/api/whatsapp/vincular',json={}).status_code==403
+

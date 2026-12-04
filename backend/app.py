@@ -18,6 +18,7 @@ from pydantic import BaseModel,Field
 from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from backend.notifications import NotificationService,NotificationSettings,NotificationError,TestMail,TestWhatsApp,GrafanaNotification
+from backend.whatsapp import EvolutionClient,WhatsAppError
 from backend.equipment import EquipmentStore,EquipmentInput,ControllerInput
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -628,6 +629,36 @@ def create_app(settings:Settings|None=None,transport=None):
         if result is None:result=next((d for d in notifications.deliveries() if d['id']==ident),None)
         audit(u['id'],'Prueba de WhatsApp solicitada',f'Entrega {ident}')
         return {'delivery':result}
+    @app.get('/api/whatsapp/status')
+    def whatsapp_status(request:Request):
+        require(request,('admin',))
+        try:state=EvolutionClient.from_env().status()
+        except WhatsAppError as error:raise HTTPException(502,str(error))
+        phone=state.get('phone')
+        if state.get('state')=='CONNECTED' and phone and notifications.get().get('whatsapp_phone','')!=phone:
+            # El número detectado al escanear reemplaza cualquier registro previo.
+            notifications.set_whatsapp_phone(phone,enabled=True)
+        return state
+
+    @app.post('/api/whatsapp/vincular')
+    def whatsapp_link(request:Request):
+        u=require(request,('admin',))
+        try:state=EvolutionClient.from_env().link()
+        except WhatsAppError as error:raise HTTPException(502,str(error))
+        # La sesión anterior ya no existe: no debe quedar un número huérfano.
+        notifications.set_whatsapp_phone('')
+        audit(u['id'],'Vinculación de WhatsApp iniciada',state.get('instance',''))
+        return state
+
+    @app.post('/api/whatsapp/desvincular')
+    def whatsapp_unlink(request:Request):
+        u=require(request,('admin',))
+        try:state=EvolutionClient.from_env().unlink()
+        except WhatsAppError as error:raise HTTPException(502,str(error))
+        notifications.set_whatsapp_phone('')
+        audit(u['id'],'WhatsApp desvinculado')
+        return state
+
     @app.post('/api/notifications/events')
     def notification_events(body:GrafanaNotification,request:Request):
         expected='Bearer '+s.feed_token
