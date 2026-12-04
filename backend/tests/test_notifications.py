@@ -165,7 +165,7 @@ def test_missing_encryption_key_never_silently_replaces_existing_secret(portal):
         NotificationService(service.data_dir).initialize()
 
 def test_whatsapp_alert_is_queued_in_parallel_and_uses_evolution_api(portal,monkeypatch):
-    import backend.notifications as notification_module
+    import backend.whatsapp as whatsapp_module
     c,service,_=portal;login(c)
     monkeypatch.setenv('OTI_WHATSAPP_PROVIDER','evolution')
     monkeypatch.setenv('OTI_WHATSAPP_API_URL','https://evolution.example.test')
@@ -188,12 +188,13 @@ def test_whatsapp_alert_is_queued_in_parallel_and_uses_evolution_api(portal,monk
     def fake_open(request,timeout):
         captured['request']=request
         captured['body']=json.loads(request.data)
-        assert timeout==10
+        assert timeout==25
         return Response()
-    monkeypatch.setattr(notification_module,'urlopen',fake_open)
+    monkeypatch.setattr(whatsapp_module,'urlopen',fake_open)
     result=service.deliver_one(whatsapp['id'])
     assert result['status']=='sent'
     assert captured['request'].get_header('Apikey')=='test-api-key'
+    assert captured['request'].full_url.endswith('/message/sendText/oti-alerts')
     assert captured['body']['number']=='51987654321'
     assert 'IP de gestión: 10.40.0.2' in captured['body']['text']
 
@@ -240,4 +241,25 @@ def test_whatsapp_link_status_and_unlink_keep_a_single_number(portal,monkeypatch
     login(c,'operator')
     assert c.get('/api/whatsapp/status').status_code==403
     assert c.post('/api/whatsapp/vincular',json={}).status_code==403
+
+def test_whatsapp_test_endpoint_returns_provider_error(portal,monkeypatch):
+    import backend.whatsapp as whatsapp_module
+    c,service,_=portal;login(c)
+    monkeypatch.setenv('OTI_WHATSAPP_PROVIDER','evolution')
+    monkeypatch.setenv('OTI_WHATSAPP_API_URL','http://evolution-api:8080')
+    monkeypatch.setenv('OTI_WHATSAPP_API_TOKEN','test-api-key')
+    monkeypatch.setenv('OTI_WHATSAPP_INSTANCE','oti-monitoreo')
+    config=c.get('/api/notifications/settings').json()
+    config.update(whatsapp_enabled=True,whatsapp_phone='+51992673082')
+    save(c,config)
+    def fake_send(self,phone,text):
+        raise whatsapp_module.WhatsAppError('HTTP 500 en POST /message/sendText/oti-monitoreo: {"status":500,"error":"Internal Server Error","response":{"message":"Connection Closed"}}')
+    monkeypatch.setattr(whatsapp_module.EvolutionClient,'send_text',fake_send)
+    response=c.post('/api/notifications/whatsapp/test',json={})
+    assert response.status_code==200
+    data=response.json()
+    assert data['ok'] is False
+    assert 'Connection Closed' in data['error']
+    assert data['delivery']['status']=='failed'
+
 

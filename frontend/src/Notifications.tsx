@@ -79,7 +79,12 @@ export default function Notifications(){
  }
  async function testWhatsapp(){
   setTestingWhatsapp(true);setError('');setTestMessage('');
-  try{const result=await api<{delivery:Delivery}>('/notifications/whatsapp/test','POST',{});setTestMessage(result.delivery?.detail||'Prueba WhatsApp registrada. Revisa el historial.');await history();}
+  try{
+   const result=await api<{delivery:Delivery;ok:boolean;error:string|null}>('/notifications/whatsapp/test','POST',{});
+   if(result.ok)setTestMessage(result.delivery?.detail||'Prueba WhatsApp aceptada por el proveedor.');
+   else setError(result.error||result.delivery?.detail||'No se pudo enviar la prueba de WhatsApp.');
+   await history();
+  }
   catch(e){setError((e as Error).message);}finally{setTestingWhatsapp(false);}
  }
  function openWhatsapp(){setWaError('');setWaPoll(false);setWaOpen(true);void refreshWhatsapp();}

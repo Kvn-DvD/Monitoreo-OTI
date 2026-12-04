@@ -184,6 +184,10 @@ services:
       SERVER_PORT: 8080
       AUTHENTICATION_API_KEY: ${OTI_WHATSAPP_API_TOKEN:-oti-evolution-secret-token}
       AUTHENTICATION_EXPOSE_IN_FETCH_INSTANCES: "true"
+      # Sin Redis: la caché local evita el bucle de reconexión y los errores
+      # "redis disconnected" cuando no hay un servicio Redis en el stack.
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_REDIS_SAVE_INSTANCES: "false"
       CACHE_LOCAL_ENABLED: "true"
       DATABASE_ENABLED: "true"
       DATABASE_PROVIDER: postgresql
@@ -191,6 +195,7 @@ services:
       DATABASE_URL: postgresql://evolution:${OTI_EVOLUTION_DB_PASSWORD:-evolution}@evolution-db:5432/evolution?schema=public
       TZ: ${OTI_TIMEZONE:-America/Lima}
     volumes:
+      # Conserva la sesión Baileys (credenciales del QR) entre reinicios y rebuilds.
       - evolution-instances:/evolution/instances
     networks: [oti-net]
     depends_on:

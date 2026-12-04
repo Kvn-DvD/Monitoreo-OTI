@@ -5,12 +5,14 @@ from email.message import EmailMessage
 from email.utils import formataddr,formatdate
 from pathlib import Path
 from typing import Literal
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request,urlopen
-import hashlib,json,os,re,smtplib,socket,sqlite3,ssl,threading,time
+import hashlib,json,logging,os,re,smtplib,socket,sqlite3,ssl,threading,time
 
 from cryptography.fernet import Fernet,InvalidToken
 from pydantic import BaseModel,Field,field_validator,model_validator
+from backend.whatsapp import EvolutionClient,WhatsAppError
 
 EVENTS={'cpu','temperature','unreachable','collection'}
 EMAIL=re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$")
@@ -305,7 +307,8 @@ class NotificationService:
     @staticmethod
     def error_detail(error,mode='smtp'):
         if mode=='whatsapp':
-            return 'El proveedor WhatsApp rechazó o no recibió el mensaje. Revisa credenciales, número, plantilla y conexión.'
+            detail=str(error).strip() or 'sin detalle del proveedor'
+            return ('El proveedor WhatsApp rechazó el mensaje: '+detail)[:450]
         if isinstance(error,smtplib.SMTPAuthenticationError):return 'El servidor rechazó la autenticación. Revisa la cuenta y sus permisos de envío.'
         if isinstance(error,ssl.SSLError):return 'No se pudo verificar la conexión cifrada con el servidor de correo.'
         if isinstance(error,smtplib.SMTPRecipientsRefused):return 'El servidor rechazó los destinatarios. Revisa las direcciones y sus permisos.'
@@ -347,13 +350,10 @@ class NotificationService:
         phone=json.loads(job['recipients'])[0]
         body=job['body']
         if provider=='evolution':
-            base=os.getenv('OTI_WHATSAPP_API_URL','').rstrip('/')
-            instance=os.getenv('OTI_WHATSAPP_INSTANCE','')
-            url=f'{base}/message/sendText/{instance}'
-            headers={'apikey':os.getenv('OTI_WHATSAPP_API_TOKEN',''),'Content-Type':'application/json'}
-            data=json.dumps({'number':phone.lstrip('+'),'text':body}).encode()
-            request=Request(url,data=data,headers=headers,method='POST')
-        elif provider=='twilio':
+            # Misma URL interna, instancia y API Key con las que se generó el QR.
+            EvolutionClient.from_env().send_text(phone,body)
+            return
+        if provider=='twilio':
             sid=os.getenv('OTI_TWILIO_ACCOUNT_SID','')
             token=os.getenv('OTI_TWILIO_AUTH_TOKEN','')
             url=f'https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json'
@@ -376,10 +376,15 @@ class NotificationService:
                             headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},method='POST')
         else:
             raise ValueError('No hay un proveedor WhatsApp configurado.')
-        with urlopen(request,timeout=10) as response:
-            response.read(4096)
-            if not 200<=response.status<300:
-                raise OSError('El proveedor no aceptó el mensaje.')
+        try:
+            with urlopen(request,timeout=15) as response:
+                raw=response.read(4096)
+                status=response.status
+        except HTTPError as error:
+            detail=error.read(600).decode('utf-8',errors='replace')
+            raise OSError(f'HTTP {error.code}: {detail[:500]}') from error
+        if not 200<=status<300:
+            raise OSError(f'HTTP {status}: {raw[:500].decode("utf-8",errors="replace")}')
 
     def deliver_one(self,ident=None):
         with self.lock:
@@ -399,12 +404,16 @@ class NotificationService:
                     partial=self._send(config,cipher,job)
                     status='partial' if partial else 'sent'
                     detail='El servidor rechazó algunas direcciones; no se reenvía automáticamente.' if partial else 'Recibido en el buzón local.' if job['mode']=='local' else 'Aceptado por el proveedor WhatsApp.' if job['mode']=='whatsapp' else 'Aceptado por el servidor SMTP. Comprueba la recepción en el buzón del destinatario.'
-                except (OSError,smtplib.SMTPException,ssl.SSLError,InvalidToken,UnicodeError,ValueError) as error:
+                except (OSError,smtplib.SMTPException,ssl.SSLError,InvalidToken,UnicodeError,ValueError,WhatsAppError) as error:
+                    logging.getLogger(__name__).warning('Fallo de entrega %s (%s): %s',job['id'],job['mode'],error)
                     # SMTPException también hereda de OSError; distinguir 4xx de 5xx.
                     if isinstance(error,smtplib.SMTPResponseException):transient=400<=error.smtp_code<500
                     elif isinstance(error,smtplib.SMTPServerDisconnected):transient=True
+                    elif isinstance(error,WhatsAppError):transient=error.status is None or error.status==429 or 500<=error.status<600
                     elif getattr(error,'code',None) is not None:transient=error.code==429 or 500<=error.code<600
-                    else:transient=isinstance(error,OSError) and not isinstance(error,(smtplib.SMTPException,ssl.SSLError))
+                    else:transient=isinstance(error,OSError) and not isinstance(error,(smtplib.SMTPException,ssl.SSLError,WhatsAppError))
+                    # Una prueba manual no debe reenviarse sola minutos después.
+                    if job['kind']=='whatsapp-test':transient=False
                     status='queued' if transient and attempts<3 else 'failed';detail=self.error_detail(error,job['mode'])
             with self.db() as con:
                 con.execute('UPDATE notification_deliveries SET status=?,detail=?,updated_at=?,next_attempt=? WHERE id=?',(status,detail,time.time(),time.time()+min(60,15*attempts),job['id']))

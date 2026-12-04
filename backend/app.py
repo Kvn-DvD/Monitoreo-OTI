@@ -627,8 +627,9 @@ def create_app(settings:Settings|None=None,transport=None):
         except NotificationError as error:raise HTTPException(400,str(error))
         result=notifications.deliver_one(ident)
         if result is None:result=next((d for d in notifications.deliveries() if d['id']==ident),None)
-        audit(u['id'],'Prueba de WhatsApp solicitada',f'Entrega {ident}')
-        return {'delivery':result}
+        ok=bool(result and result.get('status')=='sent')
+        audit(u['id'],'Prueba de WhatsApp solicitada',f"Entrega {ident}: {result.get('status') if result else 'sin resultado'}")
+        return {'delivery':result,'ok':ok,'error':None if ok else (result or {}).get('detail','No se pudo enviar la prueba.')}
     @app.get('/api/whatsapp/status')
     def whatsapp_status(request:Request):
         require(request,('admin',))

@@ -38,6 +38,10 @@ _STATES = {
 class WhatsAppError(RuntimeError):
     """Fallo controlado del proveedor de WhatsApp."""
 
+    def __init__(self, message, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
 
 def normalize_phone(value) -> str | None:
     """Convierte ownerJid/number de Evolution en E.164 (+51999267308)."""
@@ -113,14 +117,14 @@ class EvolutionClient:
         except HTTPError as error:
             body = ''
             try:
-                body = error.read(600).decode('utf-8', errors='replace')
+                body = error.read(1000).decode('utf-8', errors='replace')
             except Exception:
                 pass
-            raise WhatsAppError(f'Evolution API respondió {error.code}. {body[:200]}'.strip()) from error
+            raise WhatsAppError(f'HTTP {error.code} en {method} {path}: {body[:700]}'.strip(), status=error.code) from error
         except (URLError, OSError) as error:
-            raise WhatsAppError('No se pudo contactar el contenedor de WhatsApp. Revisa que evolution-api esté en marcha.') from error
+            raise WhatsAppError(f'No se pudo contactar {self.base_url} ({method} {path}): {error}') from error
         if not 200 <= status < 300:
-            raise WhatsAppError(f'Evolution API respondió {status}.')
+            raise WhatsAppError(f'Evolution API respondió HTTP {status} en {method} {path}.', status=status)
         if not raw:
             return {}
         try:
@@ -167,7 +171,12 @@ class EvolutionClient:
             return None
         return _qr_image(data)
 
-    def status(self, include_qr: bool = True):
+    def status(self, include_qr: bool = False):
+        """Estado de la sesión. No llama a /connect salvo que se pida el QR.
+
+        El QR se entrega al crear la instancia (link). Pedirlo en cada polling
+        puede abrir conexiones Baileys duplicadas y provocar 'conflict replaced'.
+        """
         if not self.configured:
             return {
                 'provider': 'evolution', 'configured': False, 'instance': self.instance,
@@ -189,6 +198,21 @@ class EvolutionClient:
             'state': state, 'phone': phone, 'qr': qr,
             'detail': None,
         }
+
+    def send_text(self, phone: str, text: str):
+        """Envía texto usando la misma URL, instancia y API Key del QR."""
+        if not self.configured:
+            raise WhatsAppError('Configura OTI_WHATSAPP_PROVIDER=evolution y las variables OTI_WHATSAPP_* del servidor.')
+        number = re.sub(r'\D', '', str(phone or ''))
+        if not 7 <= len(number) <= 15:
+            raise WhatsAppError(f'Número de WhatsApp inválido para Evolution API: {phone!r}')
+        # Evolution API v2 espera solo dígitos, sin '+' ni '@c.us'.
+        return self._call(
+            'POST',
+            f'/message/sendText/{quote(self.instance)}',
+            {'number': number, 'text': text},
+            timeout=25,
+        )
 
     def _delete(self):
         """Cierra y elimina la instancia anterior. Los 400/404 se ignoran."""

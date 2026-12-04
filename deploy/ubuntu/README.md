@@ -57,6 +57,10 @@ La vinculación se hace **desde la interfaz web**, sin abrir puertos ni túneles
 
 El servicio `evolution-api` sigue escuchando solo en `127.0.0.1:8081` para diagnóstico. La app usa la URL interna `http://evolution-api:8080` y nunca expone el contenedor a la red.
 
+La sesión del QR se conserva en los volúmenes `evolution-instances` y `evolution-db-data`: reiniciar o reconstruir los contenedores no obliga a escanear de nuevo. Solo se pierde si se eliminan esos volúmenes.
+
+El backend solicita el QR únicamente al vincular y consulta el estado sin abrir conexiones Baileys duplicadas. Si Evolution responde `Connection Closed` o `conflict replaced`, usa **Desvincular** y vuelve a vincular; verifica también que el número no esté vinculado por otra sesión de Evolution con las mismas credenciales.
+
 ## Dirección institucional y conservación de métricas
 
 Los parámetros están en .runtime/v2/docker.env. La preparación conserva los valores existentes. Ejemplos para el administrador, una vez que la OTI disponga del nombre y del acceso HTTPS:
