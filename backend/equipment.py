@@ -15,6 +15,7 @@ from uuid import uuid4
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+from typing import Optional
 
 
 DEFAULT_GNMI_PATHS = (
@@ -169,6 +170,66 @@ class ControllerInput(BaseModel):
         return value
 
 
+class FacultyInput(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    description: str = Field(default="", max_length=500)
+
+    @field_validator("name", "description")
+    @classmethod
+    def clean_text(cls, value: str) -> str:
+        value = value.strip()
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("No se permiten caracteres de control.")
+        return value
+
+
+class ZoneInput(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    faculty_id: str = Field(min_length=1, max_length=36)
+    description: str = Field(default="", max_length=500)
+    building: str = Field(default="", max_length=120)
+    floor: str = Field(default="", max_length=50)
+
+    @field_validator("name", "description", "building", "floor")
+    @classmethod
+    def clean_text(cls, value: str) -> str:
+        value = value.strip()
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("No se permiten caracteres de control.")
+        return value
+
+    @field_validator("faculty_id")
+    @classmethod
+    def valid_faculty_id(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Selecciona una facultad.")
+        return value
+
+
+class Faculty(BaseModel):
+    id: str
+    name: str
+    description: str
+    created_at: float
+    updated_at: float
+    zones_count: int = 0
+    equipment_count: int = 0
+
+
+class Zone(BaseModel):
+    id: str
+    name: str
+    faculty_id: str
+    faculty_name: str
+    description: str
+    building: str
+    floor: str
+    created_at: float
+    updated_at: float
+    equipment_count: int = 0
+
+
 class EquipmentStore:
     def __init__(self, data_dir: Path):
         self.data_dir = data_dir
@@ -214,6 +275,16 @@ class EquipmentStore:
                   id TEXT PRIMARY KEY, name TEXT NOT NULL, management_ip TEXT NOT NULL UNIQUE,
                   port INTEGER NOT NULL, username TEXT NOT NULL, access_point_path TEXT NOT NULL,
                   secret_cipher TEXT NOT NULL, created_at REAL NOT NULL, updated_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS faculties(
+                  id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, description TEXT NOT NULL DEFAULT '',
+                  created_at REAL NOT NULL, updated_at REAL NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS zones(
+                  id TEXT PRIMARY KEY, name TEXT NOT NULL, faculty_id TEXT NOT NULL,
+                  description TEXT NOT NULL DEFAULT '', building TEXT NOT NULL DEFAULT '',
+                  floor TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, updated_at REAL NOT NULL,
+                  FOREIGN KEY(faculty_id) REFERENCES faculties(id) ON DELETE CASCADE
                 );
                 """
             )
@@ -588,6 +659,156 @@ class EquipmentStore:
         if regenerate:
             self.regenerate_telegraf()
         return {"imported": len(imported), "devices": imported}
+
+    # ===== FACULTIES CRUD =====
+    def list_faculties(self) -> list[dict]:
+        with self.db() as con:
+            rows = con.execute("""
+                SELECT f.*, 
+                       (SELECT count(*) FROM zones WHERE faculty_id = f.id) as zones_count,
+                       (SELECT count(*) FROM equipment WHERE faculty = f.name) as equipment_count
+                FROM faculties f
+                ORDER BY f.name
+            """).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_faculty(self, ident: str) -> dict | None:
+        with self.db() as con:
+            row = con.execute("""
+                SELECT f.*, 
+                       (SELECT count(*) FROM zones WHERE faculty_id = f.id) as zones_count,
+                       (SELECT count(*) FROM equipment WHERE faculty = f.name) as equipment_count
+                FROM faculties f WHERE f.id = ?
+            """, (ident,)).fetchone()
+        return dict(row) if row else None
+
+    def save_faculty(self, body: FacultyInput, ident: str | None = None) -> dict:
+        now = time.time()
+        with self.db() as con:
+            if ident:
+                changed = con.execute(
+                    "UPDATE faculties SET name=?, description=?, updated_at=? WHERE id=?",
+                    (body.name, body.description, now, ident),
+                ).rowcount
+                if not changed:
+                    return None
+                faculty_id = ident
+            else:
+                faculty_id = str(uuid4())
+                con.execute(
+                    "INSERT INTO faculties(id, name, description, created_at, updated_at) VALUES(?,?,?,?,?)",
+                    (faculty_id, body.name, body.description, now, now),
+                )
+            row = con.execute("SELECT * FROM faculties WHERE id=?", (faculty_id,)).fetchone()
+        return dict(row)
+
+    def delete_faculty(self, ident: str) -> bool:
+        with self.db() as con:
+            # Verificar si hay equipos asociados
+            faculty = con.execute("SELECT name FROM faculties WHERE id=?", (ident,)).fetchone()
+            if not faculty:
+                return False
+            equipment_count = con.execute(
+                "SELECT count(*) FROM equipment WHERE faculty=?", (faculty["name"],)
+            ).fetchone()[0]
+            if equipment_count > 0:
+                raise ValueError(
+                    f"La facultad '{faculty['name']}' tiene {equipment_count} equipo(s) asociado(s). "
+                    "Reasígnalos o elimínalos antes de borrar la facultad."
+                )
+            # Verificar zonas
+            zones_count = con.execute(
+                "SELECT count(*) FROM zones WHERE faculty_id=?", (ident,)
+            ).fetchone()[0]
+            if zones_count > 0:
+                raise ValueError(
+                    f"La facultad tiene {zones_count} zona(s) asociada(s). "
+                    "Elimina primero las zonas."
+                )
+            deleted = con.execute("DELETE FROM faculties WHERE id=?", (ident,)).rowcount > 0
+        return deleted
+
+    # ===== ZONES CRUD =====
+    def list_zones(self, faculty_id: str | None = None) -> list[dict]:
+        with self.db() as con:
+            if faculty_id:
+                rows = con.execute("""
+                    SELECT z.*, f.name as faculty_name,
+                           (SELECT count(*) FROM equipment WHERE faculty = f.name AND subnet_or_vlan = z.name) as equipment_count
+                    FROM zones z
+                    JOIN faculties f ON f.id = z.faculty_id
+                    WHERE z.faculty_id = ?
+                    ORDER BY z.name
+                """, (faculty_id,)).fetchall()
+            else:
+                rows = con.execute("""
+                    SELECT z.*, f.name as faculty_name,
+                           (SELECT count(*) FROM equipment WHERE faculty = f.name AND subnet_or_vlan = z.name) as equipment_count
+                    FROM zones z
+                    JOIN faculties f ON f.id = z.faculty_id
+                    ORDER BY f.name, z.name
+                """).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_zone(self, ident: str) -> dict | None:
+        with self.db() as con:
+            row = con.execute("""
+                SELECT z.*, f.name as faculty_name,
+                       (SELECT count(*) FROM equipment WHERE faculty = f.name AND subnet_or_vlan = z.name) as equipment_count
+                FROM zones z
+                JOIN faculties f ON f.id = z.faculty_id
+                WHERE z.id = ?
+            """, (ident,)).fetchone()
+        return dict(row) if row else None
+
+    def save_zone(self, body: ZoneInput, ident: str | None = None) -> dict:
+        # Verificar que la facultad existe
+        faculty = self.get_faculty(body.faculty_id)
+        if not faculty:
+            raise ValueError("La facultad seleccionada no existe.")
+        now = time.time()
+        with self.db() as con:
+            if ident:
+                changed = con.execute(
+                    "UPDATE zones SET name=?, faculty_id=?, description=?, building=?, floor=?, updated_at=? WHERE id=?",
+                    (body.name, body.faculty_id, body.description, body.building, body.floor, now, ident),
+                ).rowcount
+                if not changed:
+                    return None
+                zone_id = ident
+            else:
+                zone_id = str(uuid4())
+                con.execute(
+                    """INSERT INTO zones(id, name, faculty_id, description, building, floor, created_at, updated_at)
+                       VALUES(?,?,?,?,?,?,?,?)""",
+                    (zone_id, body.name, body.faculty_id, body.description, body.building, body.floor, now, now),
+                )
+            row = con.execute("""
+                SELECT z.*, f.name as faculty_name
+                FROM zones z JOIN faculties f ON f.id = z.faculty_id
+                WHERE z.id = ?
+            """, (zone_id,)).fetchone()
+        return dict(row)
+
+    def delete_zone(self, ident: str) -> bool:
+        with self.db() as con:
+            zone = con.execute("SELECT name, faculty_id FROM zones WHERE id=?", (ident,)).fetchone()
+            if not zone:
+                return False
+            # Verificar equipos asociados (por faculty + subnet_or_vlan = zone name)
+            faculty = con.execute("SELECT name FROM faculties WHERE id=?", (zone["faculty_id"],)).fetchone()
+            if faculty:
+                equipment_count = con.execute(
+                    "SELECT count(*) FROM equipment WHERE faculty=? AND subnet_or_vlan=?",
+                    (faculty["name"], zone["name"])
+                ).fetchone()[0]
+                if equipment_count > 0:
+                    raise ValueError(
+                        f"La zona '{zone['name']}' tiene {equipment_count} equipo(s) asociado(s) en la facultad '{faculty['name']}'. "
+                        "Reasígnalos o elimínalos antes de borrar la zona."
+                    )
+            deleted = con.execute("DELETE FROM zones WHERE id=?", (ident,)).rowcount > 0
+        return deleted
 
     @staticmethod
     def _toml(value: str) -> str:

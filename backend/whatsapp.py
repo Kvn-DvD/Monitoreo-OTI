@@ -223,15 +223,48 @@ class EvolutionClient:
                 continue
 
     def link(self):
-        """Elimina cualquier sesión previa y devuelve un QR nuevo."""
+        """Obtiene un QR para vincular WhatsApp.
+        
+        Si la instancia ya existe, cierra la sesión actual (logout) y genera un QR nuevo.
+        Solo crea la instancia si no existe.
+        """
         if not self.configured:
             raise WhatsAppError('Configura OTI_WHATSAPP_PROVIDER=evolution y las variables OTI_WHATSAPP_* del servidor.')
         if not INSTANCE_NAME.fullmatch(self.instance):
             raise WhatsAppError('El nombre de la instancia de WhatsApp no es válido.')
-        self._delete()
+        
+        # 1. Verificar si la instancia ya existe
+        existing = self._instance()
+        
+        if existing:
+            # La instancia existe: cerrar sesión actual si está conectada
+            current_state = self._state(existing)
+            if current_state in (CONNECTED, SCAN_QR):
+                try:
+                    self._call('DELETE', f'/instance/logout/{quote(self.instance)}')
+                    # Esperar a que se cierre la sesión
+                    time.sleep(1.0)
+                except WhatsAppError:
+                    # Ignorar errores de logout (p.ej., ya estaba desconectada)
+                    pass
+            
+            # 2. Obtener QR de la instancia existente
+            qr = self._qr()
+            state = self._state_from_connection()
+            if not qr and state == SCAN_QR:
+                # Forzar regeneración del QR si no vino en la primera llamada
+                qr = self._qr()
+            
+            return {
+                'provider': 'evolution', 'configured': True, 'instance': self.instance,
+                'state': state if state != DISCONNECTED else SCAN_QR,
+                'phone': None, 'qr': qr,
+                'detail': None if qr else 'El servicio no devolvió un código QR. Intenta vincular de nuevo.',
+            }
+        
+        # 3. La instancia NO existe: crearla y obtener QR
         created = None
         last_error = None
-        # Evolution puede tardar unos segundos en reflejar el borrado en su caché.
         for attempt in range(3):
             try:
                 created = self._call('POST', '/instance/create', {
@@ -246,6 +279,7 @@ class EvolutionClient:
                     time.sleep(1.5)
         if created is None:
             raise last_error or WhatsAppError('No se pudo crear la sesión de WhatsApp.')
+        
         qr = _qr_image(created) or self._qr()
         state = SCAN_QR
         if not qr:

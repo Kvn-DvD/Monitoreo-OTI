@@ -19,7 +19,7 @@ from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from backend.notifications import NotificationService,NotificationSettings,NotificationError,TestMail,TestWhatsApp,GrafanaNotification
 from backend.whatsapp import EvolutionClient,WhatsAppError
-from backend.equipment import EquipmentStore,EquipmentInput,ControllerInput
+from backend.equipment import EquipmentStore,EquipmentInput,ControllerInput,FacultyInput,ZoneInput
 
 ROOT=Path(__file__).resolve().parents[1]
 PH=PasswordHasher()
@@ -579,6 +579,87 @@ def create_app(settings:Settings|None=None,transport=None):
             raise HTTPException(502,str(error))
         audit(u['id'],'AP sincronizados desde controlador',f'{ident} · {result["imported"]} equipos')
         return result
+
+    # ===== FACULTIES =====
+    @app.get('/api/faculties')
+    def faculties_list(request:Request):
+        require(request)
+        return {'faculties':equipment.list_faculties()}
+
+    @app.post('/api/faculties',status_code=201)
+    def faculty_create(body:FacultyInput,request:Request):
+        u=require(request,('admin',))
+        try:
+            item=equipment.save_faculty(body)
+        except sqlite3.IntegrityError:
+            raise HTTPException(409,'Ya existe una facultad con ese nombre.')
+        except ValueError as error:
+            raise HTTPException(400,str(error))
+        audit(u['id'],'Facultad creada',item['name'])
+        return item
+
+    @app.put('/api/faculties/{ident}')
+    def faculty_update(ident:str,body:FacultyInput,request:Request):
+        u=require(request,('admin',))
+        try:
+            item=equipment.save_faculty(body,ident)
+        except sqlite3.IntegrityError:
+            raise HTTPException(409,'Ya existe una facultad con ese nombre.')
+        except ValueError as error:
+            raise HTTPException(400,str(error))
+        if item is None:raise HTTPException(404,'Facultad no encontrada.')
+        audit(u['id'],'Facultad actualizada',item['name'])
+        return item
+
+    @app.delete('/api/faculties/{ident}')
+    def faculty_delete(ident:str,request:Request):
+        u=require(request,('admin',))
+        try:
+            deleted=equipment.delete_faculty(ident)
+        except ValueError as error:
+            raise HTTPException(409,str(error))
+        if not deleted:raise HTTPException(404,'Facultad no encontrada.')
+        audit(u['id'],'Facultad eliminada',ident)
+        return {'ok':True}
+
+    # ===== ZONES =====
+    @app.get('/api/zones')
+    def zones_list(request:Request):
+        require(request)
+        faculty_id=request.query_params.get('faculty_id')
+        return {'zones':equipment.list_zones(faculty_id)}
+
+    @app.post('/api/zones',status_code=201)
+    def zone_create(body:ZoneInput,request:Request):
+        u=require(request,('admin',))
+        try:
+            item=equipment.save_zone(body)
+        except ValueError as error:
+            raise HTTPException(400,str(error))
+        audit(u['id'],'Zona creada',f"{item['name']} · {item['faculty_name']}")
+        return item
+
+    @app.put('/api/zones/{ident}')
+    def zone_update(ident:str,body:ZoneInput,request:Request):
+        u=require(request,('admin',))
+        try:
+            item=equipment.save_zone(body,ident)
+        except ValueError as error:
+            raise HTTPException(400,str(error))
+        if item is None:raise HTTPException(404,'Zona no encontrada.')
+        audit(u['id'],'Zona actualizada',f"{item['name']} · {item['faculty_name']}")
+        return item
+
+    @app.delete('/api/zones/{ident}')
+    def zone_delete(ident:str,request:Request):
+        u=require(request,('admin',))
+        try:
+            deleted=equipment.delete_zone(ident)
+        except ValueError as error:
+            raise HTTPException(409,str(error))
+        if not deleted:raise HTTPException(404,'Zona no encontrada.')
+        audit(u['id'],'Zona eliminada',ident)
+        return {'ok':True}
 
     @app.get('/api/preferences')
     def preferences(request:Request):
