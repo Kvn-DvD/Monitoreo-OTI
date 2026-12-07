@@ -17,7 +17,7 @@ function formatPhone(phone?:string|null){
  return phone;
 }
 
-export default function Notifications(){
+export default function Notifications({canEdit=true}:{canEdit?:boolean}){
  const [form,setForm]=useState<Config|null>(null),[saved,setSaved]=useState<Config|null>(null);
  const [password,setPassword]=useState(''),[clearPassword,setClearPassword]=useState(false);
  const [dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[testing,setTesting]=useState(false),[testingWhatsapp,setTestingWhatsapp]=useState(false);
@@ -139,8 +139,8 @@ export default function Notifications(){
      <span className={'notification-badge '+(waLinked?'real':'')}>{waLinked?'Conectado':wa?.state==='SCAN_QR'?'Esperando QR':'Desconectado'}</span>
     </div>
     <div className="whatsapp-actions">
-     <button type="button" className="btn" disabled={waBusy||!wa?.configured} onClick={openWhatsapp}><QrCode size={16}/>{waLinked?'Cambiar número':'Vincular WhatsApp'}</button>
-     {waLinked&&<button type="button" className="btn" disabled={waBusy} onClick={()=>void unlinkWhatsapp()}><Unlink size={16}/>Desvincular</button>}
+     <button type="button" className="btn" disabled={!canEdit||waBusy||!wa?.configured} onClick={openWhatsapp}><QrCode size={16}/>{waLinked?'Cambiar número':'Vincular WhatsApp'}</button>
+     {waLinked&&<button type="button" className="btn" disabled={!canEdit||waBusy} onClick={()=>void unlinkWhatsapp()}><Unlink size={16}/>Desvincular</button>}
     </div>
     <label className="notification-check notification-enable"><input type="checkbox" checked={form.whatsapp_enabled} disabled={!waLinked&&!form.whatsapp_phone} onChange={e=>change({whatsapp_enabled:e.target.checked})}/><span><strong>Enviar también por WhatsApp</strong><small>Solo se usa el número vinculado; no se escribe manualmente.</small></span></label>
     {waError&&!waOpen&&<div className="error" role="alert"><AlertTriangle size={17}/>{waError}</div>}
@@ -157,10 +157,10 @@ export default function Notifications(){
    </div>{form.smtp.password_set&&<label className="notification-check"><input type="checkbox" checked={clearPassword} onChange={e=>{setClearPassword(e.target.checked);setDirty(true);}}/> Eliminar la contraseña guardada</label>}<p className="notification-help">Utiliza el servidor, el puerto y el tipo de cifrado indicados por la OTI. Si cambias la cuenta o el servidor, vuelve a ingresar su contraseña.</p></fieldset>}
    <fieldset><legend>Avisos que se enviarán</legend><div className="notification-event-grid">{eventOptions.map(([id,name])=><label key={id} className="notification-check"><input type="checkbox" checked={form.events.includes(id)} onChange={e=>change({events:e.target.checked?[...form.events,id]:form.events.filter(x=>x!==id)})}/>{name}</label>)}</div><label className="notification-check notification-recovery"><input type="checkbox" checked={form.notify_recovery} onChange={e=>change({notify_recovery:e.target.checked})}/> Avisar también cuando el equipo o la condición se recupere</label></fieldset>
    {error&&<div className="error" role="alert"><AlertTriangle size={17}/>{error}</div>}{message&&<div className="notification-notice success" role="status"><CheckCircle2 size={18}/>{message}</div>}
-   <div className="notification-save"><span><ShieldCheck size={16}/> Solo el administrador puede modificar estos datos.</span><button className="btn primary" disabled={busy||testing}>{busy?'Guardando…':'Guardar notificaciones'}</button></div>
+   <div className="notification-save"><span><ShieldCheck size={16}/> {canEdit?'Solo un perfil con permiso de configuración puede modificar estos datos.':'Solo lectura: tu perfil no permite modificar estos datos.'}</span><button className="btn primary" disabled={!canEdit||busy||testing}>{busy?'Guardando…':'Guardar notificaciones'}</button></div>
   </form>
   <div className="notification-test"><h3>Comprobar el envío</h3><p>Prueba los canales con la configuración guardada.</p>
-  <form onSubmit={test}><label>Destinatario de correo<select required value={testRecipient} onChange={e=>setTestRecipient(e.target.value)}><option value="" disabled>Selecciona una dirección</option>{saved?.recipients.filter(r=>r.active).map(r=><option value={r.email} key={r.email}>{r.name?r.name+' · ':''}{r.email}</option>)}</select></label><button className="btn" disabled={testing||busy||dirty||!testRecipient}><Send size={16}/>{testing?'Enviando…':'Probar correo'}</button><button type="button" className="btn" disabled={testingWhatsapp||busy||dirty||!saved?.whatsapp_enabled||!saved.whatsapp_phone} onClick={()=>void testWhatsapp()}><Send size={16}/>{testingWhatsapp?'Enviando…':'Probar WhatsApp'}</button></form>
+  <form onSubmit={test}><label>Destinatario de correo<select required value={testRecipient} onChange={e=>setTestRecipient(e.target.value)}><option value="" disabled>Selecciona una dirección</option>{saved?.recipients.filter(r=>r.active).map(r=><option value={r.email} key={r.email}>{r.name?r.name+' · ':''}{r.email}</option>)}</select></label><button className="btn" disabled={!canEdit||testing||busy||dirty||!testRecipient}><Send size={16}/>{testing?'Enviando…':'Probar correo'}</button><button type="button" className="btn" disabled={!canEdit||testingWhatsapp||busy||dirty||!saved?.whatsapp_enabled||!saved.whatsapp_phone} onClick={()=>void testWhatsapp()}><Send size={16}/>{testingWhatsapp?'Enviando…':'Probar WhatsApp'}</button></form>
    {dirty&&<p className="notification-help">Guarda los cambios antes de probar el envío.</p>}{testMessage&&<div className="notification-notice" role="status">{testMessage}</div>}
   </div>
   <div className="card-heading notification-history-heading"><div><h3>Últimos intentos de entrega</h3><p>“Aceptado” indica que el servidor recibió el mensaje; para correo real, confirma su llegada en el buzón de destino.</p></div><button type="button" className="icon-button" aria-label="Actualizar historial de correo" onClick={history}><RefreshCw size={16}/></button></div>

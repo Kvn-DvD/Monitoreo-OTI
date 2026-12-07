@@ -48,11 +48,76 @@ class Login(BaseModel):
 class NewUser(BaseModel):
     username:str=Field(pattern=USERNAME)
     name:str=Field(min_length=2,max_length=80)
-    role:Literal['admin','operator','viewer']
+    role:str=Field(min_length=2,max_length=60)
     password:str=Field(min_length=12,max_length=128)
 class UserChange(BaseModel):
-    role:Literal['admin','operator','viewer']
+    role:str=Field(min_length=2,max_length=60)
     active:bool
+class RoleInput(BaseModel):
+    label:str=Field(min_length=2,max_length=60)
+    description:str=Field(default='',max_length=200)
+    permissions:dict[str,dict[str,int]]=Field(default_factory=dict)
+
+# Catálogo de módulos y acciones que pueden asignarse a un perfil.
+MODULE_LABELS={
+    'dashboard':'Resumen',
+    'facultades':'Facultades y zonas',
+    'switches':'Switches',
+    'wifi':'Puntos Wi-Fi',
+    'alertas':'Alertas',
+    'demo':'Demostración',
+    'users':'Usuarios y permisos',
+    'config':'Configuración',
+}
+MODULE_ACTIONS={
+    'dashboard':('view',),
+    'facultades':('view','create','edit','delete'),
+    'switches':('view','create','edit','delete','sync'),
+    'wifi':('view','create','edit','delete','sync'),
+    'alertas':('view','acknowledge'),
+    'demo':('view','change_scenario','clear_inbox'),
+    'users':('view','create','edit','delete','reset_password'),
+    'config':('view','edit'),
+}
+ACTION_LABELS={
+    'view':'Ver / Consultar',
+    'create':'Crear / Registrar',
+    'edit':'Editar / Modificar',
+    'delete':'Eliminar',
+    'sync':'Sincronizar',
+    'acknowledge':'Gestionar alertas',
+    'change_scenario':'Cambiar escenario',
+    'clear_inbox':'Vaciar buzón',
+    'reset_password':'Restablecer contraseña',
+}
+EDIT_ROLE_PERMISSIONS=set().union(*[set(a) for a in MODULE_ACTIONS.values()])
+
+def clean_permissions(raw):
+    """Normaliza la matriz de permisos y descarta módulos o acciones desconocidas."""
+    out={}
+    for module,actions in MODULE_ACTIONS.items():
+        values=raw.get(module,{}) if isinstance(raw,dict) else {}
+        out[module]={action:(1 if int(values.get(action,0) or 0) else 0) for action in actions}
+    return out
+
+def default_permissions(role):
+    full={module:{action:1 for action in actions} for module,actions in MODULE_ACTIONS.items()}
+    if role=='admin':return full
+    if role=='operator':
+        return clean_permissions({
+            'dashboard':{'view':1},'facultades':{'view':1},
+            'switches':{'view':1,'sync':1},'wifi':{'view':1,'sync':1},
+            'alertas':{'view':1,'acknowledge':1},'demo':{'view':1,'change_scenario':1},
+        })
+    if role=='viewer':
+        return clean_permissions({'dashboard':{'view':1},'facultades':{'view':1},'switches':{'view':1},'wifi':{'view':1},'alertas':{'view':1}})
+    return clean_permissions({})
+
+def role_slug(label):
+    import unicodedata
+    base=unicodedata.normalize('NFKD',label).encode('ascii','ignore').decode().lower()
+    slug=re.sub(r'[^a-z0-9]+','-',base).strip('-')[:52]
+    return slug or 'perfil'
 class PasswordChange(BaseModel):
     password:str=Field(min_length=12,max_length=128)
 class Scenario(BaseModel):
@@ -90,7 +155,37 @@ def create_app(settings:Settings|None=None,transport=None):
             CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at REAL,user_id INTEGER,action TEXT,detail TEXT);
             CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY CHECK(id=1),organization TEXT,subtitle TEXT);
             INSERT OR IGNORE INTO preferences VALUES(1,'OTI · Universidad Nacional de San Martín','Ciudad Universitaria · Centro de monitoreo');
+            CREATE TABLE IF NOT EXISTS roles(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT UNIQUE NOT NULL,
+                label TEXT NOT NULL DEFAULT '',
+                description TEXT NOT NULL DEFAULT '',
+                is_system INTEGER NOT NULL DEFAULT 0,
+                permissions TEXT NOT NULL DEFAULT '{}',
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
             ''')
+            columns={row[1] for row in con.execute('PRAGMA table_info(roles)').fetchall()}
+            if 'label' not in columns:
+                con.execute("ALTER TABLE roles ADD COLUMN label TEXT NOT NULL DEFAULT ''")
+                con.execute("UPDATE roles SET label=CASE name WHEN 'admin' THEN 'Administrador' WHEN 'operator' THEN 'Operador' WHEN 'viewer' THEN 'Consulta' ELSE name END")
+            existing=con.execute('SELECT count(*) FROM roles').fetchone()[0]
+            if existing==0:
+                now=time.time()
+                default_roles=[
+                    ('admin','Administrador','Acceso total al sistema: gestión de usuarios, configuración, equipos, alertas y demostración.',
+                     1,json.dumps(default_permissions('admin')),now,now),
+                    ('operator','Operador','Operación y monitoreo: consulta métricas, gestiona alertas, prueba escenarios, sincroniza APs.',
+                     1,json.dumps(default_permissions('operator')),now,now),
+                    ('viewer','Consulta','Solo lectura: consulta equipos, gráficos y alertas sin modificar datos.',
+                     1,json.dumps(default_permissions('viewer')),now,now),
+                ]
+                for r in default_roles:
+                    con.execute('INSERT INTO roles(name,label,description,is_system,permissions,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',r)
+            else:
+                # Completa etiquetas faltantes en instalaciones previas.
+                con.execute("UPDATE roles SET label=CASE name WHEN 'admin' THEN 'Administrador' WHEN 'operator' THEN 'Operador' WHEN 'viewer' THEN 'Consulta' ELSE name END WHERE label=''")
             if con.execute('SELECT count(*) FROM users').fetchone()[0]==0:
                 if not s.bootstrap_file.exists():raise RuntimeError('Falta preparar los accesos locales. Ejecuta scripts/v2.py preparar.')
                 bootstrap=json.loads(s.bootstrap_file.read_text(encoding='utf-8'))
@@ -180,7 +275,26 @@ def create_app(settings:Settings|None=None,transport=None):
         # No devolver los valores ingresados: pueden contener una clave SMTP.
         return JSONResponse({'detail':'Revisa los datos ingresados. '+str(exc.errors()[0]['msg'])[:180]},status_code=422)
 
-    def user_out(row):return {k:row[k] for k in ('id','username','name','role','active')}
+    def role_record(role):
+        with db() as con:
+            row=con.execute('SELECT * FROM roles WHERE name=?',(role,)).fetchone()
+        if not row:return None
+        item=dict(row)
+        try:item['permissions']=clean_permissions(json.loads(item.get('permissions') or '{}'))
+        except (ValueError,TypeError):item['permissions']=clean_permissions({})
+        return item
+    def permissions_of(user):
+        if not user:return clean_permissions({})
+        if user['role']=='admin':return clean_permissions(default_permissions('admin'))
+        record=role_record(user['role'])
+        return record['permissions'] if record else clean_permissions({})
+    def user_out(row):
+        record=role_record(row['role'])
+        return {
+            'id':row['id'],'username':row['username'],'name':row['name'],
+            'role':row['role'],'role_label':record['label'] if record else row['role'],
+            'active':row['active'],'permissions':permissions_of(row),
+        }
     def audit(uid,action,detail=''):
         with db() as con:con.execute('INSERT INTO audit(at,user_id,action,detail) VALUES(?,?,?,?)',(time.time(),uid,action,detail[:300]))
     def current(request):
@@ -192,10 +306,18 @@ def create_app(settings:Settings|None=None,transport=None):
             if not row or not row['active'] or row['expires_at']<now or row['last_seen']<now-1800:return None
             con.execute('UPDATE sessions SET last_seen=? WHERE token_hash=?',(now,hashlib.sha256(token.encode()).hexdigest()))
             return dict(row)
-    def require(request,roles=('admin','operator','viewer')):
+    def require(request,roles=None):
         u=getattr(request.state,'user',None)
         if not u:raise HTTPException(401,'Inicia sesión para continuar.')
-        if u['role'] not in roles:raise HTTPException(403,'Tu perfil no permite realizar esta acción.')
+        if roles and u['role'] not in roles:raise HTTPException(403,'Tu perfil no permite realizar esta acción.')
+        return u
+    def can(user,module,action):
+        if not user:return False
+        if user['role']=='admin':return True
+        return bool(permissions_of(user).get(module,{}).get(action))
+    def require_perm(request,module,action):
+        u=require(request)
+        if not can(u,module,action):raise HTTPException(403,'Tu perfil no permite realizar esta acción.')
         return u
 
     @app.middleware('http')
@@ -403,7 +525,7 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.post('/api/alerts/{fingerprint}/acknowledge')
     def acknowledge(fingerprint:str,request:Request):
-        u=require(request,('admin','operator'))
+        u=require_perm(request,'alertas','acknowledge')
         if not re.fullmatch('[a-f0-9]{24}',fingerprint):raise HTTPException(400,'Identificador inválido.')
         with db() as con:con.execute('INSERT OR REPLACE INTO acknowledgements VALUES(?,?,?)',(fingerprint,u['id'],time.time()))
         audit(u['id'],'Seguimiento de alerta',fingerprint);return {'ok':True}
@@ -414,13 +536,19 @@ def create_app(settings:Settings|None=None,transport=None):
         except (httpx.HTTPError,ValueError):raise HTTPException(503,'El servicio de demostración no está disponible.')
 
     @app.get('/api/demo')
-    async def demo(request:Request):require(request,('admin','operator'));v=await feed('/api/state');return {'scenario':v['scenario'],'scenario_name':v['scenario_name']}
+    async def demo(request:Request):require_perm(request,'demo','view');v=await feed('/api/state');return {'scenario':v['scenario'],'scenario_name':v['scenario_name']}
     @app.post('/api/demo')
     async def demo_change(body:Scenario,request:Request):
-        u=require(request,('admin','operator'));result=await feed('/api/scenario','POST',{'scenario':body.scenario});audit(u['id'],'Escenario de demostración',body.scenario);return result
+        u=require_perm(request,'demo','change_scenario');result=await feed('/api/scenario','POST',{'scenario':body.scenario});audit(u['id'],'Escenario de demostración',body.scenario);return result
     @app.get('/api/mail')
     async def mail(request:Request):
-        require(request,('admin','operator'));return {'messages':await feed('/api/inbox')}
+        require_perm(request,'demo','view');return {'messages':await feed('/api/inbox')}
+    @app.post('/api/mail/clear')
+    async def mail_clear(request:Request):
+        u=require_perm(request,'demo','clear_inbox')
+        result=await feed('/api/inbox','DELETE')
+        audit(u['id'],'Buzón de pruebas vaciado',f"{result.get('cleared',0)} mensajes")
+        return result
 
     @app.get('/api/inventory')
     def inventory(request:Request):
@@ -436,7 +564,8 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.post('/api/equipment',status_code=201)
     def equipment_create(body:EquipmentInput,request:Request):
-        u=require(request,('admin',))
+        module='wifi' if body.equipment_type=='Access Point' else 'switches'
+        u=require_perm(request,module,'create')
         try:
             item=equipment.save_equipment(body)
         except sqlite3.IntegrityError:
@@ -448,7 +577,9 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.put('/api/equipment/{ident}')
     def equipment_update(ident:str,body:EquipmentInput,request:Request):
-        u=require(request,('admin',))
+        stored=equipment.get_equipment(ident)
+        module='wifi' if (stored or body).get('equipment_type')=='Access Point' else ('wifi' if body.equipment_type=='Access Point' else 'switches')
+        u=require_perm(request,module,'edit')
         try:
             item=equipment.save_equipment(body,ident)
         except sqlite3.IntegrityError:
@@ -461,9 +592,9 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.delete('/api/equipment/{ident}')
     def equipment_delete(ident:str,request:Request):
-        u=require(request,('admin',))
         item=equipment.get_equipment(ident)
         if not item:raise HTTPException(404,'Equipo no encontrado.')
+        u=require_perm(request,'wifi' if item['equipment_type']=='Access Point' else 'switches','delete')
         equipment.delete_equipment(ident)
         audit(u['id'],'Equipo de red eliminado',f'{item["name"]} · {item["management_ip"]}')
         return {'ok':True}
@@ -486,7 +617,10 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.post('/api/equipment/test-connection')
     async def equipment_test(body:EquipmentInput,request:Request):
-        require(request,('admin',))
+        u=require(request)
+        module='wifi' if body.equipment_type=='Access Point' else 'switches'
+        if not (can(u,module,'create') or can(u,module,'edit')):
+            raise HTTPException(403,'Tu perfil no permite realizar esta acción.')
         if body.controller_id:
             controller=equipment.get_controller(body.controller_id)
             if not controller:raise HTTPException(400,'Elige un controlador registrado.')
@@ -506,9 +640,12 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.post('/api/equipment/{ident}/read-now')
     async def equipment_read_now(ident:str,request:Request):
-        u=require(request,('admin','operator'))
         item=equipment.get_equipment(ident)
         if not item:raise HTTPException(404,'Equipo no encontrado.')
+        module='wifi' if item['equipment_type']=='Access Point' else 'switches'
+        u=require(request)
+        if not (can(u,module,'sync') or can(u,module,'edit')):
+            raise HTTPException(403,'Tu perfil no permite realizar esta acción.')
         try:
             result=await probe_equipment(item)
         except (KeyError,ValueError):
@@ -518,12 +655,12 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.get('/api/controllers')
     def controllers_list(request:Request):
-        require(request,('admin',))
+        require_perm(request,'wifi','view')
         return {'controllers':equipment.list_controllers()}
 
     @app.post('/api/controllers',status_code=201)
     def controller_create(body:ControllerInput,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'wifi','create')
         try:
             item=equipment.save_controller(body)
         except sqlite3.IntegrityError:
@@ -535,7 +672,9 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.post('/api/controllers/test-connection')
     async def controller_test(body:ControllerInput,request:Request):
-        require(request,('admin',))
+        u=require(request)
+        if not (can(u,'wifi','create') or can(u,'wifi','edit')):
+            raise HTTPException(403,'Tu perfil no permite realizar esta acción.')
         if not body.password:raise HTTPException(400,'Indica la contraseña del controlador.')
         target={'management_ip':body.management_ip,'monitoring_port':body.port,'protocol':'RESTCONF API','username':body.username}
         try:
@@ -546,7 +685,7 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.put('/api/controllers/{ident}')
     def controller_update(ident:str,body:ControllerInput,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'wifi','edit')
         try:
             item=equipment.save_controller(body,ident)
         except sqlite3.IntegrityError:
@@ -559,7 +698,7 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.delete('/api/controllers/{ident}')
     def controller_delete(ident:str,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'wifi','delete')
         if not equipment.get_controller(ident):raise HTTPException(404,'Controlador no encontrado.')
         with equipment.db() as con:
             linked=con.execute('SELECT count(*) FROM equipment WHERE controller_id=?',(ident,)).fetchone()[0]
@@ -570,7 +709,7 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.post('/api/controllers/{ident}/sync')
     async def controller_sync(ident:str,request:Request):
-        u=require(request,('admin','operator'))
+        u=require_perm(request,'wifi','sync')
         try:
             result=await equipment.sync_controller(ident,app.state.http)
         except KeyError:
@@ -588,7 +727,7 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.post('/api/faculties',status_code=201)
     def faculty_create(body:FacultyInput,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'facultades','create')
         try:
             item=equipment.save_faculty(body)
         except sqlite3.IntegrityError:
@@ -600,7 +739,7 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.put('/api/faculties/{ident}')
     def faculty_update(ident:str,body:FacultyInput,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'facultades','edit')
         try:
             item=equipment.save_faculty(body,ident)
         except sqlite3.IntegrityError:
@@ -613,7 +752,7 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.delete('/api/faculties/{ident}')
     def faculty_delete(ident:str,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'facultades','delete')
         try:
             deleted=equipment.delete_faculty(ident)
         except ValueError as error:
@@ -631,7 +770,7 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.post('/api/zones',status_code=201)
     def zone_create(body:ZoneInput,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'facultades','create')
         try:
             item=equipment.save_zone(body)
         except ValueError as error:
@@ -641,7 +780,7 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.put('/api/zones/{ident}')
     def zone_update(ident:str,body:ZoneInput,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'facultades','edit')
         try:
             item=equipment.save_zone(body,ident)
         except ValueError as error:
@@ -652,7 +791,7 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.delete('/api/zones/{ident}')
     def zone_delete(ident:str,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'facultades','delete')
         try:
             deleted=equipment.delete_zone(ident)
         except ValueError as error:
@@ -667,7 +806,7 @@ def create_app(settings:Settings|None=None,transport=None):
         with db() as con:return dict(con.execute('SELECT organization,subtitle FROM preferences WHERE id=1').fetchone())
     @app.put('/api/preferences')
     def update_preferences(body:Preferences,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'config','edit')
         with db() as con:con.execute('UPDATE preferences SET organization=?,subtitle=? WHERE id=1',(body.organization.strip(),body.subtitle.strip()))
         audit(u['id'],'Preferencias de presentación actualizadas');return body.model_dump()
 
@@ -677,11 +816,11 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.get('/api/notifications/settings')
     def notification_settings(request:Request):
-        require(request,('admin',));return notifications.get()
+        require_perm(request,'config','view');return notifications.get()
 
     @app.put('/api/notifications/settings')
     def notification_save(body:NotificationSettings,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'config','edit')
         try:result=notifications.save(body)
         except NotificationError as error:raise HTTPException(400,str(error))
         audit(u['id'],'Notificaciones actualizadas',f"Modo {body.mode}; {sum(r.active for r in body.recipients)} destinatarios activos")
@@ -689,11 +828,11 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.get('/api/notifications/deliveries')
     def notification_deliveries(request:Request):
-        require(request,('admin',));return {'deliveries':notifications.deliveries()}
+        require_perm(request,'config','view');return {'deliveries':notifications.deliveries()}
 
     @app.post('/api/notifications/test')
     def notification_test(body:TestMail,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'config','edit')
         try:ident=notifications.queue_test(body.recipient)
         except NotificationError as error:raise HTTPException(400,str(error))
         result=notifications.deliver_one(ident)
@@ -703,7 +842,7 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.post('/api/notifications/whatsapp/test')
     def notification_whatsapp_test(body:TestWhatsApp,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'config','edit')
         try:ident=notifications.queue_whatsapp_test()
         except NotificationError as error:raise HTTPException(400,str(error))
         result=notifications.deliver_one(ident)
@@ -713,7 +852,7 @@ def create_app(settings:Settings|None=None,transport=None):
         return {'delivery':result,'ok':ok,'error':None if ok else (result or {}).get('detail','No se pudo enviar la prueba.')}
     @app.get('/api/whatsapp/status')
     def whatsapp_status(request:Request):
-        require(request,('admin',))
+        require_perm(request,'config','view')
         try:state=EvolutionClient.from_env().status()
         except WhatsAppError as error:raise HTTPException(502,str(error))
         phone=state.get('phone')
@@ -724,7 +863,7 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.post('/api/whatsapp/vincular')
     def whatsapp_link(request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'config','edit')
         try:state=EvolutionClient.from_env().link()
         except WhatsAppError as error:raise HTTPException(502,str(error))
         # La sesión anterior ya no existe: no debe quedar un número huérfano.
@@ -734,7 +873,7 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.post('/api/whatsapp/desvincular')
     def whatsapp_unlink(request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'config','edit')
         try:state=EvolutionClient.from_env().unlink()
         except WhatsAppError as error:raise HTTPException(502,str(error))
         notifications.set_whatsapp_phone('')
@@ -747,20 +886,95 @@ def create_app(settings:Settings|None=None,transport=None):
         if not s.feed_token or not secrets.compare_digest(request.headers.get('authorization',''),expected):raise HTTPException(401,'Notificación no autorizada.')
         return notifications.receive(body)
 
+    def role_list_rows():
+        with db() as con:
+            rows=con.execute('SELECT roles.*,(SELECT count(*) FROM users WHERE users.role=roles.name) AS users_count FROM roles ORDER BY is_system DESC,label COLLATE NOCASE').fetchall()
+        output=[]
+        for row in rows:
+            item=dict(row)
+            try:item['permissions']=clean_permissions(json.loads(item.get('permissions') or '{}'))
+            except (ValueError,TypeError):item['permissions']=clean_permissions({})
+            output.append(item)
+        return output
+
+    def unique_role_name(label):
+        base=role_slug(label)
+        with db() as con:names={row[0] for row in con.execute('SELECT name FROM roles')}
+        name=base;index=2
+        while name in names:
+            name=(base[:55]+'-'+str(index))[:60];index+=1
+        return name
+
+    def validate_role(role):
+        with db() as con:exists=con.execute('SELECT 1 FROM roles WHERE name=?',(role,)).fetchone()
+        if not exists:raise HTTPException(400,'El perfil seleccionado no existe.')
+
+    # ===== ROLES / PERFILES =====
+    @app.get('/api/roles')
+    def roles_list(request:Request):
+        require(request)
+        modules=[{'name':module,'label':MODULE_LABELS[module],
+                  'actions':[{'name':action,'label':ACTION_LABELS[action]} for action in MODULE_ACTIONS[module]]}
+                 for module in MODULE_ACTIONS]
+        return {'roles':role_list_rows(),'modules':modules}
+
+    @app.post('/api/roles',status_code=201)
+    def role_create(body:RoleInput,request:Request):
+        u=require_perm(request,'users','create')
+        label=body.label.strip()
+        if len(label)<2:raise HTTPException(400,'Indica un nombre de perfil válido.')
+        name=unique_role_name(label);now=time.time()
+        permissions=clean_permissions(body.permissions)
+        try:
+            with db() as con:con.execute('INSERT INTO roles(name,label,description,is_system,permissions,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',(name,label,body.description.strip(),0,json.dumps(permissions),now,now))
+        except sqlite3.IntegrityError:raise HTTPException(409,'Ya existe un perfil con ese nombre.')
+        audit(u['id'],'Perfil creado',label)
+        return role_record(name)
+
+    @app.put('/api/roles/{ident}')
+    def role_update(ident:int,body:RoleInput,request:Request):
+        u=require_perm(request,'users','edit')
+        with db() as con:old=con.execute('SELECT * FROM roles WHERE id=?',(ident,)).fetchone()
+        if not old:raise HTTPException(404,'Perfil no encontrado.')
+        if old['is_system']:raise HTTPException(400,'Los perfiles base están protegidos y no se pueden modificar.')
+        label=body.label.strip()
+        if len(label)<2:raise HTTPException(400,'Indica un nombre de perfil válido.')
+        permissions=clean_permissions(body.permissions)
+        with db() as con:con.execute('UPDATE roles SET label=?,description=?,permissions=?,updated_at=? WHERE id=?',(label,body.description.strip(),json.dumps(permissions),time.time(),ident))
+        audit(u['id'],'Perfil actualizado',label)
+        return role_record(old['name'])
+
+    @app.delete('/api/roles/{ident}')
+    def role_delete(ident:int,request:Request):
+        u=require_perm(request,'users','delete')
+        with db() as con:
+            old=con.execute('SELECT * FROM roles WHERE id=?',(ident,)).fetchone()
+            if not old:raise HTTPException(404,'Perfil no encontrado.')
+            if old['is_system']:raise HTTPException(400,'Los perfiles base están protegidos y no se pueden eliminar.')
+            assigned=con.execute('SELECT count(*) FROM users WHERE role=?',(old['name'],)).fetchone()[0]
+            if assigned:raise HTTPException(409,'Reasigna a los usuarios de este perfil antes de eliminarlo.')
+            con.execute('DELETE FROM roles WHERE id=?',(ident,))
+        audit(u['id'],'Perfil eliminado',old['label'])
+        return {'ok':True}
+
     @app.get('/api/users')
     def users(request:Request):
-        require(request,('admin',))
+        require_perm(request,'users','view')
         with db() as con:return {'users':[user_out(r) for r in con.execute('SELECT * FROM users ORDER BY id')]}
     @app.post('/api/users',status_code=201)
     def create_user(body:NewUser,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'users','create')
+        validate_role(body.role)
+        if body.role=='admin' and u['role']!='admin':raise HTTPException(403,'Solo un administrador puede asignar ese perfil.')
         try:
             with db() as con:con.execute('INSERT INTO users(username,name,role,password_hash,created_at) VALUES(?,?,?,?,?)',(body.username,body.name.strip(),body.role,PH.hash(body.password),time.time()))
         except sqlite3.IntegrityError:raise HTTPException(409,'Ese nombre de usuario ya está registrado.')
         audit(u['id'],'Usuario creado',body.username);return {'ok':True}
     @app.patch('/api/users/{ident}')
     def change_user(ident:int,body:UserChange,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'users','edit')
+        validate_role(body.role)
+        if body.role=='admin' and u['role']!='admin':raise HTTPException(403,'Solo un administrador puede asignar ese perfil.')
         if ident==u['id'] and (not body.active or body.role!='admin'):raise HTTPException(400,'No puedes quitarte tu propio acceso de administración.')
         with db() as con:
             old=con.execute('SELECT * FROM users WHERE id=?',(ident,)).fetchone()
@@ -768,10 +982,10 @@ def create_app(settings:Settings|None=None,transport=None):
             count=con.execute('SELECT count(*) FROM users WHERE active=1 AND role="admin"').fetchone()[0]
             if old['role']=='admin' and old['active'] and count<=1 and (not body.active or body.role!='admin'):raise HTTPException(400,'Debe permanecer un administrador activo.')
             con.execute('UPDATE users SET role=?,active=? WHERE id=?',(body.role,int(body.active),ident));con.execute('DELETE FROM sessions WHERE user_id=?',(ident,))
-        audit(u['id'],'Acceso de usuario actualizado',str(ident));return {'ok':True}
+        audit(u['id'],'Acceso de usuario actualizado',f'{old["username"]} · {body.role}');return {'ok':True}
     @app.post('/api/users/{ident}/password')
     def reset_password(ident:int,body:PasswordChange,request:Request):
-        u=require(request,('admin',))
+        u=require_perm(request,'users','reset_password')
         if ident==u['id']:raise HTTPException(400,'Para tu propia cuenta utiliza un procedimiento de cambio de clave supervisado.')
         with db() as con:
             if not con.execute('SELECT id FROM users WHERE id=?',(ident,)).fetchone():raise HTTPException(404,'Usuario no encontrado.')
@@ -779,7 +993,7 @@ def create_app(settings:Settings|None=None,transport=None):
         audit(u['id'],'Clave de usuario restablecida',str(ident));return {'ok':True}
     @app.get('/api/audit')
     def audit_log(request:Request):
-        require(request,('admin',))
+        require_perm(request,'config','view')
         with db() as con:return {'events':[dict(r) for r in con.execute('SELECT audit.id,at,action,detail,users.name FROM audit LEFT JOIN users ON users.id=audit.user_id ORDER BY audit.id DESC LIMIT 30')]}
 
     @app.api_route('/grafana/{path:path}',methods=['GET','HEAD','POST','PUT','PATCH','DELETE'])

@@ -24,7 +24,7 @@ El proyecto incluye configuraciones legibles, paneles editables y un registro de
 
 Los componentes ya están preparados en esta carpeta.
 
-1. Ejecuta **INICIAR.cmd**. Puedes minimizar su ventana mientras utilizas el prototipo.
+1. Ejecuta **INICIAR.cmd**. Puedes minimizar su ventana mientras utilizas el sistema.
 2. Abre el **panel de monitoreo** en http://127.0.0.1:3000/d/oti-campus/ciudad-universitaria?kiosk.
 3. Para cambiar escenarios y revisar correos, abre http://127.0.0.1:8765/.
 4. Usa **DETENER.cmd** o Ctrl+C en la ventana de inicio para finalizar. El historial se conserva.
@@ -77,7 +77,7 @@ La segunda comprobación modifica únicamente los escenarios de demostración y 
 
 ## Ubuntu y presentación
 
-- [Guía breve para presentar el prototipo](docs/GUIA_PRESENTACION.md).
+- [Guía breve para presentar el sistema](docs/GUIA_PRESENTACION.md).
 - [Arquitectura y límites de la versión](docs/ARQUITECTURA.md).
 - [Preparación de la demostración en Ubuntu](deploy/ubuntu/README.md).
 
@@ -89,4 +89,4 @@ La configuración de Ubuntu todavía no se ha ejecutado. El acceso institucional
 - [Prometheus](https://github.com/prometheus/prometheus), licencia Apache-2.0.
 - [Grafana OSS](https://github.com/grafana/grafana), licencia AGPL-3.0.
 
-Se utilizan sus distribuciones oficiales sin modificar su código. Las configuraciones y los paneles del proyecto se desarrollan para este prototipo. Los detalles de versiones y verificación se guardan en `docs/componentes.json`.
+Se utilizan sus distribuciones oficiales sin modificar su código. Las configuraciones y los paneles del proyecto se desarrollan para este sistema. Los detalles de versiones y verificación se guardan en `docs/componentes.json`.

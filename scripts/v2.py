@@ -11,7 +11,7 @@ def prepare():
     if not p.exists():
         users=[dict(username=n,name=name,role=role,password=secrets.token_urlsafe(15)) for n,name,role in [('admin.oti','Administrador OTI','admin'),('operador.oti','Operador OTI','operator'),('consulta.oti','Consulta OTI','viewer')]]
         p.write_text(json.dumps({'users':users,'internal_token':secrets.token_urlsafe(40),'grafana_password':secrets.token_urlsafe(32)},indent=2),encoding='utf-8')
-        (RUN/'accesos-locales.txt').write_text('ACCESOS PRIVADOS · PROTOTIPO OTI V2\n'+URL+'\n\n'+'\n\n'.join(f"Perfil: {u['role']}\nUsuario: {u['username']}\nContraseña: {u['password']}" for u in users)+'\n\nContraseñas iniciales. Si las cambias en la aplicación, este archivo no se actualiza. No distribuir con las fuentes.\n',encoding='utf-8')
+        (RUN/'accesos-locales.txt').write_text('ACCESOS PRIVADOS · OTI MONITOREO V2\n'+URL+'\n\n'+'\n\n'.join(f"Perfil: {u['role']}\nUsuario: {u['username']}\nContraseña: {u['password']}" for u in users)+'\n\nContraseñas iniciales. Si las cambias en la aplicación, este archivo no se actualiza. No distribuir con las fuentes.\n',encoding='utf-8')
     secret=json.loads(p.read_text(encoding='utf-8'))
     from deployment_config import DEFAULTS,read_env,write_env
     values=dict(DEFAULTS);values.update(read_env(RUN/'docker.env'));values.update(read_env(ROOT/'.env'))

@@ -189,7 +189,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "| Situación | Criterio del prototipo | Mensaje |\n|---|---|---|\n| CPU elevada | Más de 80 % durante 30 s | Revisar carga del equipo |\n| Temperatura elevada | Más de 70 °C durante 30 s | Verificar lectura y condiciones del equipo |\n| Sin comunicación | No responde durante 30 s | Equipo inaccesible; causa pendiente |\n| Lecturas vencidas | Última lectura supera 30 s | Revisar comunicación y colector |\n\nLos umbrales son de demostración. Una pérdida de comunicación no demuestra un corte eléctrico."
+        "content": "| Situación | Criterio del sistema | Mensaje |\n|---|---|---|\n| CPU elevada | Más de 80 % durante 30 s | Revisar carga del equipo |\n| Temperatura elevada | Más de 70 °C durante 30 s | Verificar lectura y condiciones del equipo |\n| Sin comunicación | No responde durante 30 s | Equipo inaccesible; causa pendiente |\n| Lecturas vencidas | Última lectura supera 30 s | Revisar comunicación y colector |\n\nLos umbrales son de demostración. Una pérdida de comunicación no demuestra un corte eléctrico."
       }
     }
   ]

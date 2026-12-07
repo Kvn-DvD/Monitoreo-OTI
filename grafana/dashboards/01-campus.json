@@ -851,7 +851,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "**Disponible:** responde en la demostración. **Sin respuesta:** se ha simulado una pérdida de comunicación; la causa eléctrica no se puede determinar con este dato.\n\nLos espacios sin CPU o temperatura significan que no se dispone de esa lectura. Los umbrales del prototipo (CPU > 80 %, temperatura > 70 °C) son ejemplos para validar con la OTI."
+        "content": "**Disponible:** responde en la demostración. **Sin respuesta:** se ha simulado una pérdida de comunicación; la causa eléctrica no se puede determinar con este dato.\n\nLos espacios sin CPU o temperatura significan que no se dispone de esa lectura. Los umbrales del sistema (CPU > 80 %, temperatura > 70 °C) son ejemplos para validar con la OTI."
       }
     },
     {

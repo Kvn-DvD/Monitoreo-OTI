@@ -159,6 +159,14 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:STATE.update(scenario=scenario,changed_at=time.time())
         return self.send_json({'ok':True,'scenario':scenario,'name':SCENARIOS[scenario]})
 
+    def do_DELETE(self):
+        if INTERNAL_TOKEN and not secrets.compare_digest(self.headers.get('X-OTI-Internal',''),INTERNAL_TOKEN):return self.send_json({'error':'Acceso interno'},401)
+        if urlsplit(self.path).path!='/api/inbox':return self.send_json({'error':'No encontrado'},404)
+        with LOCK:
+            cleared=len(INBOX);INBOX.clear()
+            (DATA/'inbox.json').write_text('[]',encoding='utf-8')
+        return self.send_json({'ok':True,'cleared':cleared})
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--bind',default='127.0.0.1');parser.add_argument('--port',type=int,default=8765);parser.add_argument('--smtp-port',type=int,default=1025);args=parser.parse_args()
     smtp=SMTPServer((args.bind,args.smtp_port),SMTPHandler);threading.Thread(target=smtp.serve_forever,daemon=True).start()

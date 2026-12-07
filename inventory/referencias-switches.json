@@ -11,7 +11,7 @@
       "ubicacion_transcrita": "Data Center",
       "modelo_transcrito": "No consignado",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-02",
@@ -20,7 +20,7 @@
       "ubicacion_transcrita": "Data Center",
       "modelo_transcrito": "N9K-C93180YC",
       "core_indicado": true,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-03",
@@ -29,7 +29,7 @@
       "ubicacion_transcrita": "Data Center",
       "modelo_transcrito": "N9K-C93180YC",
       "core_indicado": true,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-04",
@@ -38,7 +38,7 @@
       "ubicacion_transcrita": "DataCenter",
       "modelo_transcrito": "SW-C9300-48P",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-05",
@@ -47,7 +47,7 @@
       "ubicacion_transcrita": "FICA-B",
       "modelo_transcrito": "SW-C930048P",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-06",
@@ -56,7 +56,7 @@
       "ubicacion_transcrita": "FIAI-B",
       "modelo_transcrito": "SW-C9300-48P",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-07",
@@ -65,7 +65,7 @@
       "ubicacion_transcrita": "FMED",
       "modelo_transcrito": "SW-C930048P",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-08",
@@ -74,7 +74,7 @@
       "ubicacion_transcrita": "CENMED",
       "modelo_transcrito": "SW-C930048P",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-09",
@@ -83,7 +83,7 @@
       "ubicacion_transcrita": "FISIBLQ1",
       "modelo_transcrito": "SW-C930048P",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-10",
@@ -92,7 +92,7 @@
       "ubicacion_transcrita": "FCE",
       "modelo_transcrito": "SW-C9300-48P",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-11",
@@ -101,7 +101,7 @@
       "ubicacion_transcrita": "FCS",
       "modelo_transcrito": "SW-C9J0048P",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-12",
@@ -110,7 +110,7 @@
       "ubicacion_transcrita": "Data Center",
       "modelo_transcrito": "No consignado",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-13",
@@ -119,7 +119,7 @@
       "ubicacion_transcrita": "FICLAB",
       "modelo_transcrito": "SW-C9300-24P",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-14",
@@ -128,7 +128,7 @@
       "ubicacion_transcrita": "FIAILAB",
       "modelo_transcrito": "SW-C9300-24P  1",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-15",
@@ -137,7 +137,7 @@
       "ubicacion_transcrita": "VIDEOCONF",
       "modelo_transcrito": "SW-C9300-24P  1",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-16",
@@ -146,7 +146,7 @@
       "ubicacion_transcrita": "Data Center",
       "modelo_transcrito": "No consignado",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-17",
@@ -155,7 +155,7 @@
       "ubicacion_transcrita": "Data Center",
       "modelo_transcrito": "No consignado",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-18",
@@ -164,7 +164,7 @@
       "ubicacion_transcrita": "FISIBLQ2",
       "modelo_transcrito": "SW-C9300-24P  1",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-19",
@@ -173,7 +173,7 @@
       "ubicacion_transcrita": "FCA",
       "modelo_transcrito": "SW—C9300-24P  1",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-20",
@@ -182,7 +182,7 @@
       "ubicacion_transcrita": "FDA-LAB-B",
       "modelo_transcrito": "SW-C9300-24P",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-21",
@@ -191,7 +191,7 @@
       "ubicacion_transcrita": "FCS",
       "modelo_transcrito": "SW-C9300-24P",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-22",
@@ -200,7 +200,7 @@
       "ubicacion_transcrita": "OTI",
       "modelo_transcrito": "No consignado",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-23",
@@ -209,7 +209,7 @@
       "ubicacion_transcrita": "No consignada",
       "modelo_transcrito": "No consignado",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     },
     {
       "referencia": "SW-24",
@@ -218,7 +218,7 @@
       "ubicacion_transcrita": "Fac. Drecho",
       "modelo_transcrito": "SW-C9300-24P  1",
       "core_indicado": false,
-      "estado": "Pendiente de validación física; no conectado al prototipo"
+      "estado": "Pendiente de validación física; no conectado al sistema de monitoreo"
     }
   ]
 }

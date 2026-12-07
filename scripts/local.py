@@ -1,4 +1,4 @@
-"""Inicia y detiene únicamente los procesos de este prototipo local."""
+"""Inicia y detiene únicamente los procesos del sistema local."""
 from pathlib import Path
 import argparse,base64,json,os,secrets,signal,socket,subprocess,sys,time,urllib.request,webbrowser
 
@@ -79,7 +79,7 @@ level = info
 
 def start(open_browser=False):
     if all(health(u) for u in ['http://127.0.0.1:8765/health','http://127.0.0.1:9273/metrics','http://127.0.0.1:9090/-/ready','http://127.0.0.1:3000/api/health']):
-        print('El prototipo ya está iniciado.');
+        print('El sistema ya está iniciado.');
         if open_browser:webbrowser.open(URL)
         return
     for port in (3000,9090,9273,8765,1025):
@@ -132,7 +132,7 @@ def stop():
                 if exe!=expected:print('PID reutilizado; omitido:',item['name']);continue
             os.kill(pid,signal.SIGTERM)
         except OSError:pass
-    p.unlink(missing_ok=True);print('Prototipo detenido. Se conservan datos y configuraciones.')
+    p.unlink(missing_ok=True);print('Sistema detenido. Se conservan datos y configuraciones.')
 
 def status():
     for n,u in [('simulador','http://127.0.0.1:8765/health'),('telegraf','http://127.0.0.1:9273/metrics'),('prometheus','http://127.0.0.1:9090/-/ready'),('grafana','http://127.0.0.1:3000/api/health')]:print(n+': '+('disponible' if health(u) else 'detenido'))

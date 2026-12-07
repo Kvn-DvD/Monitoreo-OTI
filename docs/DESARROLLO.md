@@ -15,7 +15,7 @@ Trabajo iniciado el 09/11/2026 (hora de Colombia/Perú). Las verificaciones auto
 
 ## Revisión visual pendiente
 
-La automatización del navegador se detuvo al no poder verificar con seguridad la dirección actual de la página. No se continuó con acciones de navegador ni se obtuvieron capturas del prototipo. Es necesario abrir los enlaces locales y revisar la presentación con el usuario antes de considerarla visualmente validada.
+La automatización del navegador se detuvo al no poder verificar con seguridad la dirección actual de la página. No se continuó con acciones de navegador ni se obtuvieron capturas del sistema. Es necesario abrir los enlaces locales y revisar la presentación con el usuario antes de considerarla visualmente validada.
 
 ## Diferencia entre desarrollo y producción
 

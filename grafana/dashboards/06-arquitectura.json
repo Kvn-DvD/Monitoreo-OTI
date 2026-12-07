@@ -132,7 +132,7 @@
       },
       "options": {
         "mode": "markdown",
-        "content": "## Arquitectura del prototipo\n**UNSM · Oficina de Tecnologías de la Información**  /  Ciudad Universitaria\n\nUna integración local preparada para evolucionar hacia la red de gestión de la universidad.\n\n🟠 **DEMOSTRACIÓN LOCAL · Todas las métricas y ubicaciones de los ocho equipos son simuladas.**\n\n[Inicio](/d/oti-campus/ciudad-universitaria?refresh=5s&kiosk) · [Switches](/d/oti-switches/switches?refresh=5s&kiosk) · [Puntos Wi-Fi](/d/oti-aps/puntos-wifi?refresh=5s&kiosk) · [Detalle de equipo](/d/oti-equipo/equipo?refresh=5s&kiosk) · [Alertas](/d/oti-alertas/alertas?refresh=5s&kiosk) · [Arquitectura](/d/oti-arquitectura/arquitectura?refresh=5s&kiosk)"
+        "content": "## Arquitectura de la demostración\n**UNSM · Oficina de Tecnologías de la Información**  /  Ciudad Universitaria\n\nUna integración local preparada para evolucionar hacia la red de gestión de la universidad.\n\n🟠 **DEMOSTRACIÓN LOCAL · Todas las métricas y ubicaciones de los ocho equipos son simuladas.**\n\n[Inicio](/d/oti-campus/ciudad-universitaria?refresh=5s&kiosk) · [Switches](/d/oti-switches/switches?refresh=5s&kiosk) · [Puntos Wi-Fi](/d/oti-aps/puntos-wifi?refresh=5s&kiosk) · [Detalle de equipo](/d/oti-equipo/equipo?refresh=5s&kiosk) · [Alertas](/d/oti-alertas/alertas?refresh=5s&kiosk) · [Arquitectura](/d/oti-arquitectura/arquitectura?refresh=5s&kiosk)"
       }
     },
     {

@@ -1,4 +1,4 @@
-# Guía breve para presentar el prototipo
+# Guía breve para presentar el sistema
 
 1. Ejecutar `INICIAR.cmd`. Si ya está funcionando, abrir `ABRIR_MONITOREO.url`.
 2. Explicar que se presenta una versión de desarrollo con ocho equipos ficticios; todavía no está conectada a la red UNSM.

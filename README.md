@@ -13,7 +13,7 @@ Haz doble clic en **INICIAR.cmd**. Si el motor de Docker está disponible, inici
 - **ACTUALIZAR_DOCKER.cmd** actualiza la instalación Docker guardando antes una copia de sus datos.
 - **RESPALDAR_DOCKER.cmd** crea una copia privada de los cuatro volúmenes y las claves.
 - **VERIFICAR_DOCKER.cmd** comprueba los servicios y guarda el resultado.
-- **DETENER.cmd** detiene el prototipo sin borrar los datos.
+- **DETENER.cmd** detiene el sistema sin borrar los datos.
 - **ABRIR_APLICACION.url** abre la entrada única cuando los servicios están iniciados.
 
 Los accesos iniciales están en **.runtime/v2/accesos-locales.txt**. Hay tres cuentas: admin.oti, operador.oti y consulta.oti, cada una con su propia contraseña. Ese archivo es privado y no se incluye en las fuentes para compartir. Si cambias una contraseña en la aplicación, la copia inicial del archivo deja de servir para esa cuenta.

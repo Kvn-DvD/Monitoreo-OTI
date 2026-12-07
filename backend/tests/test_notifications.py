@@ -99,7 +99,7 @@ def test_docker_service_hostname_accepts_only_authenticated_grafana_events(porta
     assert response.status_code==200 and response.json()['queued']==1
 
 def test_local_mail_reaches_actual_smtp_sink(portal,tmp_path,monkeypatch):
-    # Usar el receptor SMTP del prototipo, no una función que imite la entrega.
+    # Usar el receptor SMTP de demostración, no una función que imite la entrega.
     import threading
     import demo.simulador as demo
     c,service,_=portal

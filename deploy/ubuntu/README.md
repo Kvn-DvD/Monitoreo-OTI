@@ -1,4 +1,4 @@
-# Traslado del prototipo OTI a Ubuntu
+# Despliegue de OTI Monitoreo en Ubuntu
 
 El sistema conserva la aplicación, Telegraf, Prometheus y Grafana en contenedores Linux. El inventario comienza vacío y admite equipos reales; habilita redes, credenciales, MIB/OID y certificados solo después de la autorización de la OTI. El despliegue se define en el compose.yaml de la raíz; el archivo de esta carpeta incluye esa misma definición.
 

@@ -16,7 +16,7 @@ type FacultyDraft={name:string;description:string};
 type ZoneDraft={name:string;faculty_id:string;description:string;building:string;floor:string};
 const errorText=(error:unknown)=>error instanceof Error?error.message:'No se pudo completar la operación.';
 
-export default function FacultiesZones({admin}:{admin:boolean}){
+export default function FacultiesZones({canCreate,canEdit,canDelete}:{canCreate:boolean;canEdit:boolean;canDelete:boolean}){
   const [faculties,setFaculties]=useState<Faculty[]>([]);
   const [zones,setZones]=useState<Zone[]>([]);
   const [loading,setLoading]=useState(true);
@@ -93,8 +93,8 @@ export default function FacultiesZones({admin}:{admin:boolean}){
       <div><h3>Facultades y zonas</h3><p>Organiza el inventario por ubicación: facultades (sedes/campus) y zonas (edificios/áreas).</p></div>
       <div className="equipment-heading-actions">
         <button className="icon-button" aria-label="Actualizar" onClick={()=>void refresh()}><RefreshCw size={17}/></button>
-        {admin&&activeTab==='faculties'&&<button className="btn primary" onClick={()=>beginFaculty()}><Plus size={16}/> Nueva facultad</button>}
-        {admin&&activeTab==='zones'&&<button className="btn primary" onClick={()=>beginZone()}><Plus size={16}/> Nueva zona</button>}
+        {canCreate&&activeTab==='faculties'&&<button className="btn primary" onClick={()=>beginFaculty()}><Plus size={16}/> Nueva facultad</button>}
+        {canCreate&&activeTab==='zones'&&<button className="btn primary" onClick={()=>beginZone()}><Plus size={16}/> Nueva zona</button>}
       </div>
     </div>
     {error&&<div className="error equipment-message" role="alert">{error}</div>}
@@ -127,8 +127,8 @@ export default function FacultiesZones({admin}:{admin:boolean}){
               <td><span className="status good">{item.equipment_count}</span></td>
               <td>
                 <div className="equipment-row-actions">
-                  {admin&&<button className="icon-button" title="Editar facultad" aria-label={'Editar '+item.name} onClick={()=>beginFaculty(item)}><Edit2 size={16}/></button>}
-                  {admin&&<button className="icon-button danger" title="Eliminar facultad" aria-label={'Eliminar '+item.name} onClick={()=>void removeFaculty(item)}><Trash2 size={16}/></button>}
+                  {canEdit&&<button className="icon-button" title="Editar facultad" aria-label={'Editar '+item.name} onClick={()=>beginFaculty(item)}><Edit2 size={16}/></button>}
+                  {canDelete&&<button className="icon-button danger" title="Eliminar facultad" aria-label={'Eliminar '+item.name} onClick={()=>void removeFaculty(item)}><Trash2 size={16}/></button>}
                   <button className="icon-button" title="Ver zonas" aria-label={'Ver zonas de '+item.name} onClick={()=>{setQuery(item.name);setActiveTab('zones');}}><ChevronRight size={18}/></button>
                 </div>
               </td>
@@ -152,8 +152,8 @@ export default function FacultiesZones({admin}:{admin:boolean}){
               <td><span className="status good">{item.equipment_count}</span></td>
               <td>
                 <div className="equipment-row-actions">
-                  {admin&&<button className="icon-button" title="Editar zona" aria-label={'Editar '+item.name} onClick={()=>beginZone(item)}><Edit2 size={16}/></button>}
-                  {admin&&<button className="icon-button danger" title="Eliminar zona" aria-label={'Eliminar '+item.name} onClick={()=>void removeZone(item)}><Trash2 size={16}/></button>}
+                  {canEdit&&<button className="icon-button" title="Editar zona" aria-label={'Editar '+item.name} onClick={()=>beginZone(item)}><Edit2 size={16}/></button>}
+                  {canDelete&&<button className="icon-button danger" title="Eliminar zona" aria-label={'Eliminar '+item.name} onClick={()=>void removeZone(item)}><Trash2 size={16}/></button>}
                 </div>
               </td>
             </tr>)}
