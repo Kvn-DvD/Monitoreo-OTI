@@ -75,4 +75,27 @@ function Portal({user,onLogout,theme,onToggleTheme}:{user:User;onLogout:()=>void
   <Route path="/configuracion" element={can(user,'config','view')?<Configuration prefs={prefs} onSaved={pref.refresh} canEdit={can(user,'config','edit')}/>:<Navigate to="/" replace/>}/>
   <Route path="*" element={<Navigate to="/" replace/>}/>
 </Routes><footer className="app-footer"><span>OTI / UNSM · Monitoreo de Ciudad Universitaria</span><span>Versión 2.0 · Ciudad Universitaria</span></footer></main></div>{ownPassword&&<OwnPasswordModal onClose={()=>setOwnPassword(false)}/>}</div>;}
-export default function App(){const [user,setUser]=useState<User|null>(null),[loading,setLoading]=useState(true),[theme,setTheme]=useState<Theme>(()=>localStorage.getItem('oti-theme')==='dark'?'dark':'light');useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('oti-theme',theme);},[theme]);function toggleTheme(){setTheme(current=>current==='dark'?'light':'dark');}function expired(){setUser(null);setCsrf('');}useEffect(()=>{api<{user:User;csrf:string}>('/auth/me').then(r=>{setUser(r.user);setCsrf(r.csrf);}).catch(()=>{}).finally(()=>setLoading(false));window.addEventListener('oti-session-expired',expired);return()=>window.removeEventListener('oti-session-expired',expired);},[]);if(loading)return <div className="boot"><Brand/><div className="spinner"/><p>Preparando el centro de monitoreo…</p></div>;return user?<Portal user={user} onLogout={expired} theme={theme} onToggleTheme={toggleTheme}/>:<Login onLogin={(u,c)=>{setCsrf(c);setUser(u);}}/>;}
+export default function App(){
+	const [user,setUser]=useState<User|null>(null),[loading,setLoading]=useState(true),[theme,setTheme]=useState<Theme>(()=>localStorage.getItem('oti-theme')==='dark'?'dark':'light');
+	useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('oti-theme',theme);},[theme]);
+	function toggleTheme(){setTheme(current=>current==='dark'?'light':'dark');}
+	function expired(){setUser(null);setCsrf('');}
+	useEffect(()=>{
+		api<{user:User;csrf:string}>('/auth/me').then(r=>{setUser(r.user);setCsrf(r.csrf);}).catch(()=>{}).finally(()=>setLoading(false));
+		window.addEventListener('oti-session-expired',expired);
+		return()=>window.removeEventListener('oti-session-expired',expired);
+	},[]);
+	// Refresca la sesión para que los guardias del frontend reflejen cambios de permisos sin recargar.
+	useEffect(()=>{
+		if(!user)return;
+		function sync(){
+			if(document.visibilityState!=='visible')return;
+			api<{user:User;csrf:string}>('/auth/me').then(r=>{setUser(r.user);setCsrf(r.csrf);}).catch(()=>{});
+		}
+		const interval=window.setInterval(sync,15000);
+		document.addEventListener('visibilitychange',sync);
+		return()=>{window.clearInterval(interval);document.removeEventListener('visibilitychange',sync);};
+	},[user?.id]);
+	if(loading)return <div className="boot"><Brand/><div className="spinner"/><p>Preparando el centro de monitoreo…</p></div>;
+	return user?<Portal user={user} onLogout={expired} theme={theme} onToggleTheme={toggleTheme}/>:<Login onLogin={(u,c)=>{setCsrf(c);setUser(u);}}/>;
+}

@@ -86,7 +86,9 @@
 .role-card-copy p{margin:5px 0 8px}
 .role-meta{display:flex;gap:10px;flex-wrap:wrap}
 .role-meta small{font-size:9px;color:#8da2aa;background:#f3f7f8;border-radius:5px;padding:3px 7px}
-.role-actions{grid-column:2;display:flex;gap:12px;margin-top:8px}
+.role-actions{grid-column:2;display:flex;gap:12px;margin-top:8px;flex-wrap:wrap}
+.role-actions .text-link{display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:550}
+.role-actions .text-link:disabled{opacity:.45;cursor:not-allowed}
 .role-actions .danger{color:#c24949}
 .modal-wide{max-width:min(820px,96vw);width:820px}
 .perm-editor,.perm-preview{border:1px solid #e2ecef;border-radius:12px;padding:16px;background:#fbfdfd}
@@ -121,3 +123,21 @@
 :root[data-theme="dark"] .role-meta small{background:#16303a;color:#9ab9c2}
 :root[data-theme="dark"] .perm-chip.off{background:#182e38;border-color:#26454f;color:#8fa6ad}
 :root[data-theme="dark"] .perm-editor-head small,:root[data-theme="dark"] .perm-note{color:#8fa6ad}
+
+/* Identidad fija en Editar acceso y acciones de perfiles */
+.access-identity{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid #e2ecef;border-radius:10px;background:#fbfdfd}
+.access-identity .avatar{width:38px;height:38px;font-size:13px}
+.access-copy{flex:1;min-width:0}
+.access-copy strong{display:block;font-size:12px;color:#38565f;font-weight:600}
+.access-copy small{display:block;font-size:9.5px;color:#8ba0a8;margin-top:4px;line-height:1.5;overflow-wrap:anywhere}
+.access-identity .role-pill{flex-shrink:0}
+.perm-lock-note{display:flex;align-items:flex-start;gap:6px;color:#8a7a4a;background:#fffbf0;border:1px solid #f1e7c9;border-radius:7px;padding:8px 10px}
+.perm-lock-note svg{flex-shrink:0;margin-top:1px}
+:root[data-theme="dark"] .access-identity{background:#10252e;border-color:#21414d}
+:root[data-theme="dark"] .access-copy strong{color:#c1dde3}
+:root[data-theme="dark"] .access-copy small{color:#8fa6ad}
+:root[data-theme="dark"] .perm-lock-note{color:#d9c58d;background:#2a2618;border-color:#4a4125}
+@media(max-width:760px){
+ .role-actions{grid-column:1/-1;gap:14px}
+ .access-copy small{font-size:9px}
+}

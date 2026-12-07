@@ -1,12 +1,10 @@
-import {FormEvent,useState} from 'react';
-import {Activity,Check,Eye,KeyRound,Plus,ShieldCheck,SlidersHorizontal,X} from 'lucide-react';
-import {api,can,Permissions,Role,User} from './api';
+import {Dispatch,FormEvent,SetStateAction,useState} from 'react';
+import {Activity,Check,Eye,KeyRound,LockKeyhole,Pencil,Plus,ShieldCheck,SlidersHorizontal,Trash2,X} from 'lucide-react';
+import {api,can,Permissions,Role,RoleDef,User} from './api';
 import {useLoad} from './useLoad';
 import {ErrorBox,Modal,Notice} from './ui';
 
-type RoleDef={id:number;name:Role;label:string;description:string;is_system:number;permissions:Permissions;users_count?:number};
-type ActionDef={name:string;label:string};
-type ModuleDef={name:string;label:string;actions:ActionDef[]};
+type ModuleDef={name:string;label:string;actions:{name:string;label:string}[]};
 
 function emptyPermissions(modules:ModuleDef[]):Permissions{
   const result:Permissions={};
@@ -67,6 +65,7 @@ export default function UsersPage({self}:{self:User}){
   const [password,setPassword]=useState('');
   const [roleLabel,setRoleLabel]=useState(''),[roleDescription,setRoleDescription]=useState('');
   const [rolePermissions,setRolePermissions]=useState<Permissions>({});
+  const [userPermissions,setUserPermissions]=useState<Permissions>({});
   const [msg,setMsg]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
 
   const canCreate=can(self,'users','create'),canEdit=can(self,'users','edit');
@@ -76,6 +75,8 @@ export default function UsersPage({self}:{self:User}){
     setMode(next);setTarget(user||null);
     setName(user?.name||'');setUsername(user?.username||'');
     setRole(user?.role||roles[0]?.name||'viewer');setActive(!!user?.active);
+    const assigned=user?roles.find(item=>item.name===user.role):undefined;
+    setUserPermissions(normalizePermissions(modules,assigned?.permissions));
     setPassword('');setMsg('');setNotice('');
   }
   function openRole(roleDef?:RoleDef){
@@ -84,19 +85,32 @@ export default function UsersPage({self}:{self:User}){
     setRolePermissions(roleDef?normalizePermissions(modules,roleDef.permissions):emptyPermissions(modules));
     setMsg('');setNotice('');
   }
-  function toggleRolePermission(module:string,action:string){
-    setRolePermissions(current=>({...current,[module]:{...current[module],[action]:current[module]?.[action]?0:1}}));
+  function togglePermission(setter:Dispatch<SetStateAction<Permissions>>,module:string,action:string){
+    setter(current=>({...current,[module]:{...current[module],[action]:current[module]?.[action]?0:1}}));
   }
+  function toggleRolePermission(module:string,action:string){togglePermission(setRolePermissions,module,action);}
+  function toggleUserPermission(module:string,action:string){togglePermission(setUserPermissions,module,action);}
   function closeModal(){setMode(null);setMsg('');}
 
   async function submitUser(e:FormEvent){
     e.preventDefault();setBusy(true);setMsg('');
     try{
+      let permissionsChanged=false;
       if(mode==='new')await api('/users','POST',{username,name,role,password});
-      else if(mode==='edit')await api('/users/'+target!.id,'PATCH',{role,active});
+      else if(mode==='edit'){
+        const current=target!;
+        const assigned=roles.find(item=>item.name===current.role);
+        const currentPermissions=normalizePermissions(modules,assigned?.permissions);
+        const normalized=normalizePermissions(modules,userPermissions);
+        permissionsChanged=!!assigned&&current.role!=='admin'&&JSON.stringify(normalized)!==JSON.stringify(currentPermissions);
+        if(assigned&&current.role!=='admin'&&permissionsChanged){
+          await api('/roles/'+assigned.id,'PUT',{label:assigned.label,description:assigned.description,permissions:normalized});
+        }
+        await api('/users/'+current.id,'PATCH',{role:current.role,active});
+      }
       else if(mode==='password')await api('/users/'+target!.id+'/password','POST',{password});
       setMode(null);await Promise.all([usersLoad.refresh(),rolesLoad.refresh()]);
-      setNotice(mode==='password'?'Contraseña restablecida. Se cerraron las sesiones anteriores.':'Cambios guardados correctamente.');
+      setNotice(mode==='password'?'Contraseña restablecida. Se cerraron las sesiones anteriores.':permissionsChanged?'Permisos del perfil actualizados y cuenta guardada.':'Cambios guardados correctamente.');
     }catch(e){setMsg((e as Error).message);}
     finally{setBusy(false);}
   }
@@ -114,6 +128,7 @@ export default function UsersPage({self}:{self:User}){
   }
 
   async function removeRole(roleDef:RoleDef){
+    if(roleDef.name==='admin')return;
     if(!window.confirm('¿Eliminar el perfil «'+roleDef.label+'»? Solo es posible si no tiene usuarios asignados.'))return;
     setMsg('');setNotice('');
     try{
@@ -123,8 +138,9 @@ export default function UsersPage({self}:{self:User}){
     }catch(e){setMsg((e as Error).message);}
   }
 
-  const selectedRole=roles.find(item=>item.name===role);
-  const previewPermissions=normalizePermissions(modules,selectedRole?.permissions);
+  const accessRole=target?roles.find(item=>item.name===target.role):undefined;
+  const isAdminAccess=target?.role==='admin';
+  const isAdminRole=targetRole?.name==='admin';
 
   return <>
     <div className="page-intro">
@@ -146,13 +162,13 @@ export default function UsersPage({self}:{self:User}){
           <h3>{roleDef.label}</h3>
           <p>{roleDef.description||'Perfil personalizado del sistema.'}</p>
           <div className="role-meta">
-            <small>{roleDef.is_system?'Perfil base protegido':'Perfil personalizado'}</small>
+            <small>{roleDef.name==='admin'?'Perfil base · eliminación protegida':roleDef.is_system?'Perfil base':'Perfil personalizado'}</small>
             <small>{roleDef.users_count||0} usuario(s)</small>
           </div>
         </div>
         <div className="role-actions">
-          {!roleDef.is_system&&canEdit&&<button className="text-link" onClick={()=>openRole(roleDef)}>Editar</button>}
-          {!roleDef.is_system&&canDelete&&<button className="text-link danger" onClick={()=>void removeRole(roleDef)}>Eliminar</button>}
+          {canEdit&&<button className="text-link" onClick={()=>openRole(roleDef)}><Pencil size={13}/> Editar perfil / permisos</button>}
+          {canDelete&&<button className="text-link danger" disabled={roleDef.name==='admin'} title={roleDef.name==='admin'?'El perfil Administrador no se puede eliminar':undefined} onClick={()=>void removeRole(roleDef)}><Trash2 size={13}/> Eliminar perfil</button>}
         </div>
       </div>)}
       {!roles.length&&<div className="card empty"><SlidersHorizontal size={28}/><h3>Cargando perfiles</h3><p>Los perfiles disponibles aparecerán aquí.</p></div>}
@@ -175,19 +191,24 @@ export default function UsersPage({self}:{self:User}){
       </table>
     </section>
 
-    <Notice>Al cambiar el perfil, desactivar una cuenta o restablecer su contraseña se cierran sus sesiones anteriores. Los perfiles base Administrador, Operador y Consulta están protegidos para no perder el acceso actual.</Notice>
+    <Notice>Los permisos pertenecen al perfil y se comparten con todas las cuentas que lo tengan asignado. El perfil Administrador conserva acceso total y no se puede eliminar; Operador, Consulta y los perfiles personalizados se pueden editar y, si no tienen usuarios, eliminar.</Notice>
 
     {mode&&mode!=='role'&&<Modal wide={mode==='edit'} title={mode==='new'?'Crear usuario':mode==='edit'?'Editar acceso':'Restablecer contraseña'} onClose={closeModal}>
       <form className="modal-form" onSubmit={submitUser}>
         {mode==='new'?<>
           <label>Nombre completo<input value={name} onChange={e=>setName(e.target.value)} minLength={2} maxLength={80} required/></label>
           <label>Nombre de usuario<input value={username} onChange={e=>setUsername(e.target.value.toLowerCase())} pattern="[a-z0-9][a-z0-9._\-]{2,39}" minLength={3} maxLength={40} required/><small>Letras minúsculas, números, punto, guion o guion bajo.</small></label>
-        </>:<p className="muted">{target?.name} · {target?.username}</p>}
-        {mode!=='password'&&<label>Perfil<select value={role} onChange={e=>setRole(e.target.value)}>{(roles.length?roles:[{name:'viewer',label:'Consulta'}]).map(roleDef=><option key={roleDef.name} value={roleDef.name}>{roleDef.label}</option>)}</select></label>}
-        {mode==='edit'&&<div className="perm-preview">
-          <div className="perm-editor-head"><strong>Permisos efectivos del perfil</strong><small>{selectedRole?.description||'El perfil seleccionado define los módulos y acciones disponibles.'}</small></div>
-          <PermissionMatrix modules={modules} permissions={previewPermissions}/>
-          <p className="perm-note">{canEdit?'Puedes crear o editar un perfil para ajustar estos permisos.':'Solo lectura: tu perfil no permite modificar otros accesos.'}</p>
+          <label>Perfil<select value={role} onChange={e=>setRole(e.target.value)}>{(roles.length?roles:[{name:'viewer',label:'Consulta'}]).map(roleDef=><option key={roleDef.name} value={roleDef.name}>{roleDef.label}</option>)}</select></label>
+        </>:mode==='edit'?<div className="access-identity">
+          <span className="avatar">{target?.name.charAt(0)}</span>
+          <div className="access-copy"><strong>{target?.name}</strong><small>{target?.username} · Perfil: {accessRole?.label||target?.role}</small></div>
+          <span className="role-pill">{accessRole?.label||target?.role}</span>
+        </div>:<p className="muted">{target?.name} · {target?.username}</p>}
+        {mode==='edit'&&<div className="perm-editor">
+          <div className="perm-editor-head"><strong>Permisos del perfil {accessRole?.label||target?.role}</strong><small>{accessRole?.description||'Define los módulos y acciones disponibles para este perfil.'} Se aplican a {accessRole?.users_count||0} usuario(s) con este perfil.</small></div>
+          {isAdminAccess
+            ?<><PermissionMatrix modules={modules} permissions={normalizePermissions(modules,accessRole?.permissions)}/><p className="perm-note perm-lock-note"><LockKeyhole size={13}/> El perfil Administrador conserva acceso total por seguridad. Edita sus datos desde la tarjeta de perfil.</p></>
+            :<><PermissionMatrix modules={modules} permissions={userPermissions} editable onToggle={toggleUserPermission}/><p className="perm-note">Activa o desactiva cada permiso. Al guardar, el cambio se aplica a todas las cuentas con el perfil «{accessRole?.label||target?.role}».</p></>}
         </div>}
         {mode==='edit'&&<label className="checkbox"><input type="checkbox" checked={active} onChange={e=>setActive(e.target.checked)}/> Cuenta activa</label>}
         {mode!=='edit'&&<label>Nueva contraseña<input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={password} onChange={e=>setPassword(e.target.value)} required/><small>Al menos 12 caracteres. Compártela directamente con la persona.</small></label>}
@@ -196,13 +217,15 @@ export default function UsersPage({self}:{self:User}){
       </form>
     </Modal>}
 
-    {mode==='role'&&<Modal wide title={targetRole?'Editar perfil':'Crear perfil'} onClose={closeModal}>
+    {mode==='role'&&<Modal wide title={targetRole?(isAdminRole?'Editar perfil Administrador':'Editar perfil'):'Crear perfil'} onClose={closeModal}>
       <form className="modal-form" onSubmit={submitRole}>
         <label>Nombre del perfil<input value={roleLabel} onChange={e=>setRoleLabel(e.target.value)} minLength={2} maxLength={60} placeholder="Ej. Técnico de Campo" required/></label>
         <label>Descripción breve<input value={roleDescription} onChange={e=>setRoleDescription(e.target.value)} maxLength={200} placeholder="Responsabilidades del perfil"/></label>
         <div className="perm-editor">
-          <div className="perm-editor-head"><strong>Acceso a módulos y permisos</strong><small>Activa las acciones que podrá realizar este perfil en cada módulo.</small></div>
-          <PermissionMatrix modules={modules} permissions={rolePermissions} editable onToggle={toggleRolePermission}/>
+          <div className="perm-editor-head"><strong>Acceso a módulos y permisos</strong><small>{isAdminRole?'El perfil Administrador mantiene acceso total; su matriz no se puede desactivar.':'Activa las acciones que podrá realizar este perfil en cada módulo.'}</small></div>
+          {isAdminRole
+            ?<><PermissionMatrix modules={modules} permissions={normalizePermissions(modules,targetRole?.permissions)}/><p className="perm-note perm-lock-note"><LockKeyhole size={13}/> Acceso total protegido. Puedes actualizar el nombre y la descripción del perfil.</p></>
+            :<PermissionMatrix modules={modules} permissions={rolePermissions} editable onToggle={toggleRolePermission}/>}
         </div>
         <ErrorBox text={msg}/>
         <div className="form-actions"><button type="button" className="btn" onClick={closeModal}>Cancelar</button><button className="btn primary" disabled={busy}>{busy?'Guardando…':targetRole?'Guardar perfil':'Crear perfil'}</button></div>

@@ -145,3 +145,26 @@ def test_deployment_metadata_requires_a_session(env):
     login(c,'viewer');result=c.get('/api/deployment').json()
     assert result['mode']=='real' and isinstance(result['container'],bool)
     assert 'password' not in result and 'feed_token' not in result
+
+def test_role_permissions_are_editable_and_apply_immediately(env):
+    c,_,_=env;login(c)
+    roles=c.get('/api/roles').json()['roles']
+    viewer=next(r for r in roles if r['name']=='viewer')
+    operator=next(r for r in roles if r['name']=='operator')
+    permissions=viewer['permissions']
+    permissions['demo']['view']=1
+    updated=c.put('/api/roles/'+str(viewer['id']),json={'label':viewer['label'],'description':viewer['description'],'permissions':permissions})
+    assert updated.status_code==200
+    login(c,'viewer')
+    assert c.get('/api/demo').status_code==200
+    assert c.get('/api/auth/me').json()['user']['permissions']['demo']['view']==1
+    login(c,'admin')
+    admin=next(r for r in roles if r['name']=='admin')
+    protected=c.put('/api/roles/'+str(admin['id']),json={'label':'Administrador','description':'Acceso total','permissions':{}})
+    assert protected.status_code==200
+    assert all(all(value==1 for value in actions.values()) for actions in protected.json()['permissions'].values())
+    assert c.delete('/api/roles/'+str(admin['id'])).status_code==400
+    assert c.delete('/api/roles/'+str(operator['id'])).status_code==409
+    created=c.post('/api/roles',json={'label':'Temporal','description':'Prueba','permissions':{'dashboard':{'view':1}}})
+    assert created.status_code==201
+    assert c.delete('/api/roles/'+str(created.json()['id'])).status_code==200

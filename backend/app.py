@@ -888,7 +888,7 @@ def create_app(settings:Settings|None=None,transport=None):
 
     def role_list_rows():
         with db() as con:
-            rows=con.execute('SELECT roles.*,(SELECT count(*) FROM users WHERE users.role=roles.name) AS users_count FROM roles ORDER BY is_system DESC,label COLLATE NOCASE').fetchall()
+            rows=con.execute("SELECT roles.*,(SELECT count(*) FROM users WHERE users.role=roles.name) AS users_count FROM roles ORDER BY CASE name WHEN 'admin' THEN 0 WHEN 'operator' THEN 1 WHEN 'viewer' THEN 2 ELSE 3 END,label COLLATE NOCASE").fetchall()
         output=[]
         for row in rows:
             item=dict(row)
@@ -936,10 +936,10 @@ def create_app(settings:Settings|None=None,transport=None):
         u=require_perm(request,'users','edit')
         with db() as con:old=con.execute('SELECT * FROM roles WHERE id=?',(ident,)).fetchone()
         if not old:raise HTTPException(404,'Perfil no encontrado.')
-        if old['is_system']:raise HTTPException(400,'Los perfiles base están protegidos y no se pueden modificar.')
         label=body.label.strip()
         if len(label)<2:raise HTTPException(400,'Indica un nombre de perfil válido.')
-        permissions=clean_permissions(body.permissions)
+        # El perfil Administrador conserva siempre la matriz completa para evitar un bloqueo total.
+        permissions=clean_permissions(default_permissions('admin')) if old['name']=='admin' else clean_permissions(body.permissions)
         with db() as con:con.execute('UPDATE roles SET label=?,description=?,permissions=?,updated_at=? WHERE id=?',(label,body.description.strip(),json.dumps(permissions),time.time(),ident))
         audit(u['id'],'Perfil actualizado',label)
         return role_record(old['name'])
@@ -950,7 +950,7 @@ def create_app(settings:Settings|None=None,transport=None):
         with db() as con:
             old=con.execute('SELECT * FROM roles WHERE id=?',(ident,)).fetchone()
             if not old:raise HTTPException(404,'Perfil no encontrado.')
-            if old['is_system']:raise HTTPException(400,'Los perfiles base están protegidos y no se pueden eliminar.')
+            if old['name']=='admin':raise HTTPException(400,'El perfil Administrador no se puede eliminar.')
             assigned=con.execute('SELECT count(*) FROM users WHERE role=?',(old['name'],)).fetchone()[0]
             if assigned:raise HTTPException(409,'Reasigna a los usuarios de este perfil antes de eliminarlo.')
             con.execute('DELETE FROM roles WHERE id=?',(ident,))
