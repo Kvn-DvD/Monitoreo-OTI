@@ -2,6 +2,8 @@ export type Role = 'admin'|'operator'|'viewer';
 export type User = {id:number;username:string;name:string;role:Role;active:number};
 export type Device = {id:string;name:string;role:string;faculty:string;vendor:string;model:string;ports:number;cpu:boolean;temp:boolean;cpu_percent:number|null;temperature_celsius:number|null;ports_active:number|null;ports_total:number|null;clients:number|null;status:string;fresh:boolean;last_success:number|null;ports_without_link:number|null};
 export type Overview = {devices:Device[];faculties:string[];updated_at:number|null;source_healthy:boolean;mode:string};
+export type Faculty = {id:string;name:string;description:string;zones_count:number;equipment_count:number};
+export type Zone = {id:string;name:string;faculty_id:string;faculty_name:string;description:string;building:string;floor:string;equipment_count:number};
 let csrf = '';
 export function setCsrf(value:string){csrf=value;}
 export async function api<T=any>(path:string,method='GET',body?:unknown):Promise<T>{
