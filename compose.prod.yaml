@@ -409,15 +409,16 @@ services:
           cpus: '0.5'
           memory: 256M
   snmptrapd:
-    image: alpine:latest
-    pull_policy: never
+    image: oti-snmptrapd:2.1.0-prod
+    build:
+      context: .
+      dockerfile: docker/snmptrapd/Dockerfile
     command: >
       /bin/sh -c "
-      apk add --no-cache net-snmp net-snmp-tools python3 py3-urllib3 &&
       mkdir -p /scripts &&
       cp /config/traphandle.py /scripts/traphandle.py &&
       chmod +x /scripts/traphandle.py &&
-      snmptrapd -f -Le -c /etc/snmp/snmptrapd.conf -Lf /var/log/snmptrapd.log
+      exec snmptrapd -f -Le -c /etc/snmp/snmptrapd.conf -Lf /var/log/snmptrapd.log
       "
     environment:
       OTI_BACKEND_URL: http://app:8080

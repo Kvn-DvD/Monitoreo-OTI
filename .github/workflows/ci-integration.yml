@@ -6,13 +6,17 @@ on:
   pull_request:
     branches: [main]
 
+env:
+  # Fuerza Node 24 en las acciones para evitar los warnings de Node 20.
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
   unit-and-build:
     name: Tests unitarios y build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
           cache: pip
@@ -21,7 +25,7 @@ jobs:
         run: pip install -r backend/requirements.txt pytest
       - name: pytest
         run: python -m pytest backend/tests -q
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '20'
           cache: npm
@@ -40,8 +44,8 @@ jobs:
     env:
       OTI_E2E_PASSWORD: Ci-integracion-2026!
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
           cache: pip
@@ -49,15 +53,39 @@ jobs:
       - name: Instalar dependencias Python
         run: pip install -r backend/requirements.txt
       - name: Preparar entorno y accesos
-        run: python tests/integration/prepare_env.py
+        run: |
+          python tests/integration/prepare_env.py
+          test -s .runtime/v2/docker.env
+          test -s .runtime/v2/bootstrap.json
+      - name: Descargar imágenes base
+        run: |
+          docker pull alpine:latest
+          docker pull alpine:3.21
+          docker pull python:3.12-alpine
+      - name: Construir todas las imágenes sin caché previa
+        run: >
+          docker compose --project-directory . --env-file .runtime/v2/docker.env
+          -f compose.prod.yaml -f docker-compose.ci.yaml
+          build --pull --no-cache snmptrapd app virtual-switch-01
       - name: Levantar stack productivo y switch SNMP virtual
-        run: docker compose --project-directory . --env-file .runtime/v2/docker.env -f compose.prod.yaml -f docker-compose.ci.yaml up -d --build
+        run: >
+          docker compose --project-directory . --env-file .runtime/v2/docker.env
+          -f compose.prod.yaml -f docker-compose.ci.yaml
+          up -d --build --pull always
+      - name: Esperar a que la aplicación responda
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/api/ready >/dev/null; then exit 0; fi
+            sleep 2
+          done
+          echo "La aplicación no respondió en /api/ready" >&2
+          exit 1
       - name: Prueba end-to-end (Telegraf -> Prometheus -> Backend -> Alertas)
         run: python tests/integration/test_e2e_snmp_pipeline.py --user admin.oti --password "$OTI_E2E_PASSWORD"
       - name: Guardar logs del stack
         if: always()
         run: docker compose --project-directory . --env-file .runtime/v2/docker.env -f compose.prod.yaml -f docker-compose.ci.yaml logs --no-color > integration-logs.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: integration-logs
