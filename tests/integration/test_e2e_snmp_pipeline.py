@@ -19,6 +19,8 @@ DEVICE_NAME = 'virtual-switch-01'
 COMMUNITY = 'public'
 CPU_OID = '1.3.6.1.4.1.9.9.109.1.1.1.1.5.1'
 TEMP_OID = '1.3.6.1.4.1.9.9.13.1.3.1.3.1'
+# En CI el primer ciclo (recarga de Telegraf + scrape de Prometheus) tarda 35-50 s.
+METRICS_TIMEOUT = 90
 
 
 def log(message):
@@ -45,6 +47,27 @@ def prometheus_container():
     if not names:
         raise RuntimeError('No se encontró el contenedor de Prometheus.')
     return names[0]
+
+
+def service_containers(service):
+    result = docker('ps', '--filter', 'label=com.docker.compose.service=' + service, '--format', '{{.Names}}')
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def reload_telegraf():
+    """Reinicia Telegraf para que lea telegraf.d y telegraf.secrets.env de nuevo.
+
+    Telegraf lee el archivo de secretos solo al arrancar, y el community de un
+    equipo nuevo se escribe después. El reinicio aplica la configuración nueva.
+    """
+    names = service_containers('telegraf')
+    if not names:
+        raise RuntimeError('No se encontró el contenedor de Telegraf.')
+    for name in names:
+        result = docker('restart', name)
+        if result.returncode:
+            raise RuntimeError('No se pudo reiniciar Telegraf: ' + (result.stderr or result.stdout).strip())
+        log('Telegraf reiniciado (' + name + ') para recargar telegraf.d y los secretos')
 
 
 def prom_query(container, expression):
@@ -144,6 +167,7 @@ def main():
         device_id = created.json()['id']
         summary['device_id'] = device_id
         log('Equipo registrado con perfil SNMP real: ' + device_id)
+        reload_telegraf()
 
         prometheus = prometheus_container()
         selector = '{device_id="' + device_id + '"}'
@@ -155,7 +179,7 @@ def main():
                 return None
             return {'uptime': uptime, 'interfaces': interfaces}
 
-        samples = wait_for('Métricas SNMP reales en Prometheus', metrics_ready, args.timeout, 5)
+        samples = wait_for('Métricas SNMP reales en Prometheus', metrics_ready, METRICS_TIMEOUT, 3)
         labels = samples['uptime'][0]['metric']
         if labels.get('job') != 'oti-telegraf':
             raise RuntimeError('La muestra no tiene job="oti-telegraf": ' + json.dumps(labels))

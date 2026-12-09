@@ -82,6 +82,12 @@ jobs:
           exit 1
       - name: Prueba end-to-end (Telegraf -> Prometheus -> Backend -> Alertas)
         run: python tests/integration/test_e2e_snmp_pipeline.py --user admin.oti --password "$OTI_E2E_PASSWORD"
+      - name: Mostrar logs de diagnóstico si falla
+        if: failure()
+        run: >
+          docker compose --project-directory . --env-file .runtime/v2/docker.env
+          -f compose.prod.yaml -f docker-compose.ci.yaml
+          logs --no-color --tail=60 telegraf virtual-switch-01 app
       - name: Guardar logs del stack
         if: always()
         run: docker compose --project-directory . --env-file .runtime/v2/docker.env -f compose.prod.yaml -f docker-compose.ci.yaml logs --no-color > integration-logs.txt
