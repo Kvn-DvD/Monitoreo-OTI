@@ -255,9 +255,9 @@ class TestPKIManager:
         config = (data_dir / "telegraf.d" / "equipment.conf").read_text(encoding="utf-8")
         
         # Verificar que incluye configuración TLS
-        assert 'tls_ca = "/etc/telegraf/pki/ca.crt"' in config
-        assert 'tls_cert = "/etc/telegraf/pki/telegraf.crt"' in config
-        assert 'tls_key = "/etc/telegraf/pki/telegraf.key"' in config
+        assert 'tls_ca = "/var/lib/oti-app-data/pki/ca.crt"' in config
+        assert 'tls_cert = "/var/lib/oti-app-data/pki/telegraf.crt"' in config
+        assert 'tls_key = "/var/lib/oti-app-data/pki/telegraf.key"' in config
         assert 'insecure_skip_verify = false' in config
 
     def test_equipment_conf_omits_tls_config_when_skip_verify_true(self, tmp_path):

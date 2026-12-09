@@ -39,7 +39,7 @@ def build():
     save(base+'dashboards/oti.yaml',{'apiVersion':1,'providers':[{'name':'oti-v2','orgId':1,'folder':'OTI · Gráficos integrados','type':'file','disableDeletion':True,'allowUiUpdates':False,'updateIntervalSeconds':10,'options':{'path':'${OTI_DASHBOARDS_DIR}'}}]})
     dest=ROOT/base/'alerting/oti.yaml';dest.parent.mkdir(parents=True,exist_ok=True)
     alerts=json.loads((ROOT/'config/grafana/provisioning/alerting/oti.yaml').read_text(encoding='utf-8'))
-    categories={'oti-cpu-demo':'cpu','oti-temp-demo':'temperature','oti-down-demo':'unreachable','oti-stale-demo':'unreachable','oti-colector-demo':'collection','oti-fuente-demo':'collection'}
+    categories={'oti-cpu-demo':'cpu','oti-temp-demo':'temperature','oti-down-demo':'unreachable','oti-stale-demo':'unreachable','oti-colector-demo':'collection','oti-fuente-demo':'collection','oti-interface-down':'link_down','oti-interface-missing':'interface_missing'}
     for group in alerts['groups']:
         group['name']='OTI · Alertas operativas'
         group['rules']=[rule for rule in group['rules'] if rule['uid'] not in ('oti-stale-demo','oti-fuente-demo')]

@@ -104,7 +104,6 @@ services:
       - ./config/v2/telegraf.conf:/etc/telegraf/telegraf.conf:ro
       - ./docker/telegraf/entrypoint.sh:/etc/telegraf/oti-entrypoint.sh:ro
       - app-data:/var/lib/oti-app-data:ro
-      - pki-data:/etc/telegraf/pki:ro
     networks: [oti-net]
     healthcheck:
       test: ["CMD", "telegraf", "--test", "--config", "/etc/telegraf/telegraf.conf"]
@@ -127,7 +126,6 @@ services:
       - ./config/v2/telegraf.conf:/etc/telegraf/telegraf.conf:ro
       - ./docker/telegraf/entrypoint.sh:/etc/telegraf/oti-entrypoint.sh:ro
       - app-data:/var/lib/oti-app-data:ro
-      - pki-data:/etc/telegraf/pki:ro
     networks: [oti-net]
     healthcheck:
       test: ["CMD", "telegraf", "--test", "--config", "/etc/telegraf/telegraf.conf"]

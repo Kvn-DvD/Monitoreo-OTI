@@ -189,14 +189,17 @@ def test_compose_telegraf_watches_secrets_file(name):
     assert ". /var/lib/oti-app-data/telegraf.secrets.env" not in text, "El arranque directo no recarga los secretos"
 
 
-@pytest.mark.skipif(SH is None, reason="sh no disponible para probar el vigilante")
+# En Windows, MSYS no entrega siempre TERM al proceso hijo y la prueba es inestable.
+# La misma prueba corre en CI (Linux) y en el contenedor de Telegraf.
+@pytest.mark.skipif(SH is None or os.name == "nt", reason="requiere señales POSIX (CI Linux)")
 def test_telegraf_watcher_restarts_with_new_credentials(tmp_path):
     """El vigilante arranca Telegraf con el secreto actual y lo reinicia al cambiar el archivo."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     fake = bin_dir / "telegraf"
+    # Proceso de shell (no sleep nativo) para que la señal TERM lo detenga bien.
     fake.write_text(
-        "#!/bin/sh\nprintf '%s\\n' \"${OTI_DEV_PRUEBA_COMM:-sin-community}\" >> \"$FAKE_LOG\"\nexec sleep 30\n",
+        "#!/bin/sh\nprintf '%s\\n' \"${OTI_DEV_PRUEBA_COMM:-sin-community}\" >> \"$FAKE_LOG\"\nwhile :; do sleep 1; done\n",
         encoding="utf-8",
     )
     fake.chmod(0o755)
@@ -226,6 +229,39 @@ def test_telegraf_watcher_restarts_with_new_credentials(tmp_path):
             process.wait(timeout=10)
         except subprocess.TimeoutExpired:
             process.kill()
+
+
+def test_restconf_probe_uses_stored_username(portal):
+    """El sondeo recibe el equipo público (sin usuario) y debe autenticar con el guardado."""
+    import asyncio
+    import base64
+
+    from backend.equipment import EquipmentStore
+
+    client, settings = portal
+    login(client)
+    created = client.post("/api/equipment", json=equipment_payload())
+    assert created.status_code == 201, created.text
+    device_id = created.json()["id"]
+    store = EquipmentStore(settings.data_dir)
+    device = next(item for item in store.list_equipment() if item["id"] == device_id)
+    assert "username" not in device, "La API no debe exponer el usuario de gestión"
+
+    seen = {}
+
+    def handler(request):
+        seen["auth"] = request.headers.get("authorization", "")
+        return httpx.Response(200, json={"ok": True})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            return await store.probe(device, store.credentials(device_id), http)
+
+    available, message = asyncio.run(run())
+    assert available is True, message
+    assert "RESTCONF" in message
+    assert seen["auth"].startswith("Basic ")
+    assert base64.b64decode(seen["auth"].split(" ", 1)[1]).decode() == "reader:equipo-secreto"
 
 
 def test_snmp_oids_reject_non_numeric_values(portal):

@@ -679,7 +679,17 @@ class EquipmentStore:
             raise KeyError(ident)
         return self._decrypt(row["secret_cipher"])
 
+    def probe_username(self, ident: str) -> str:
+        """Usuario de gestión del equipo; no se expone en /api/equipment."""
+        self._ensure_initialized()
+        with self.db() as con:
+            row = con.execute("SELECT username FROM equipment WHERE id=?", (ident,)).fetchone()
+        return (row["username"] or "") if row else ""
+
     async def probe(self, equipment: dict, credentials: dict[str, str], http: httpx.AsyncClient):
+        # Las respuestas públicas ocultan el usuario: se lee aquí para no romper el sondeo.
+        if "username" not in equipment and equipment.get("id"):
+            equipment = {**equipment, "username": self.probe_username(equipment["id"])}
         protocol = equipment["protocol"]
         if protocol == "RESTCONF API":
             url = f"https://{equipment['management_ip']}:{equipment['monitoring_port']}/restconf/data"
@@ -1623,9 +1633,9 @@ class EquipmentStore:
                 # Agregar rutas de certificados TLS si no se omite verificación
                 if not item["gnmi_tls_skip_verify"]:
                     lines.extend([
-                        '  tls_ca = "/etc/telegraf/pki/ca.crt"',
-                        '  tls_cert = "/etc/telegraf/pki/telegraf.crt"',
-                        '  tls_key = "/etc/telegraf/pki/telegraf.key"',
+                        '  tls_ca = "/var/lib/oti-app-data/pki/ca.crt"',
+                        '  tls_cert = "/var/lib/oti-app-data/pki/telegraf.crt"',
+                        '  tls_key = "/var/lib/oti-app-data/pki/telegraf.key"',
                     ])
                 lines.append("  [inputs.gnmi.tags]")
                 if secrets.get("password"):
@@ -1656,9 +1666,9 @@ class EquipmentStore:
                     '  name_override = "oti_device"',
                     '  data_format = "json"',
                     # TLS config para RESTCONF (HTTPS) usando PKI interna
-                    '  tls_ca = "/etc/telegraf/pki/ca.crt"',
-                    '  tls_cert = "/etc/telegraf/pki/telegraf.crt"',
-                    '  tls_key = "/etc/telegraf/pki/telegraf.key"',
+                    '  tls_ca = "/var/lib/oti-app-data/pki/ca.crt"',
+                    '  tls_cert = "/var/lib/oti-app-data/pki/telegraf.crt"',
+                    '  tls_key = "/var/lib/oti-app-data/pki/telegraf.key"',
                     "  [inputs.http.tags]",
                 ]
                 if secrets.get("password"):

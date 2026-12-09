@@ -432,6 +432,150 @@
             "severity": "warning"
           },
           "isPaused": false
+        },
+        {
+          "uid": "oti-interface-down",
+          "title": "Interfaz caÃ­da (Interface Down)",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 120,
+                "to": 0
+              },
+              "datasourceUid": "oti-prometheus",
+              "model": {
+                "expr": "oti_interface_oper_status == 2 and on(device_id) oti_interface_admin_status == 1",
+                "refId": "A",
+                "instant": true,
+                "range": false,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "C",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.5
+                      ]
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "C"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "30s",
+          "annotations": {
+            "summary": "Interfaz caÃ­da: {{ $labels.interface }} ({{ $labels.if_name }}) en {{ $labels.device }}",
+            "description": "La interfaz {{ $labels.if_name }} ({{ $labels.if_alias }}) del equipo {{ $labels.device }} estÃ¡ operativamente caÃ­da (oper_status=down) mientras estÃ¡ administrativamente habilitada (admin_status=up)."
+          },
+          "labels": {
+            "mode": "real",
+            "severity": "critical",
+            "oti_event": "link_down"
+          },
+          "isPaused": false
+        },
+        {
+          "uid": "oti-interface-missing",
+          "title": "Interfaz desaparecida (Interface Missing)",
+          "condition": "C",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 600,
+                "to": 0
+              },
+              "datasourceUid": "oti-prometheus",
+              "model": {
+                "expr": "absent_over_time(oti_interface_oper_status[5m])",
+                "refId": "A",
+                "instant": true,
+                "range": false,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "C",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "C",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "type": "gt",
+                      "params": [
+                        0.5
+                      ]
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "C"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ],
+          "noDataState": "OK",
+          "execErrState": "Error",
+          "for": "60s",
+          "annotations": {
+            "summary": "Interfaz desaparecida en {{ $labels.device }}",
+            "description": "Una interfaz previamente descubierta en {{ $labels.device }} ha dejado de reportar mÃ©tricas durante 5 minutos. Puede indicar fallo de recolecciÃ³n o eliminaciÃ³n de la interfaz."
+          },
+          "labels": {
+            "mode": "real",
+            "severity": "warning",
+            "oti_event": "interface_missing"
+          },
+          "isPaused": false
         }
       ]
     }

@@ -20,7 +20,7 @@
               },
               "datasourceUid": "oti-prometheus",
               "model": {
-                "expr": "oti_device_cpu_percent",
+                "expr": "oti_device_cpu_percent{}",
                 "refId": "A",
                 "instant": true,
                 "range": false,
@@ -92,7 +92,7 @@
               },
               "datasourceUid": "oti-prometheus",
               "model": {
-                "expr": "oti_device_temperature_celsius",
+                "expr": "oti_device_temperature_celsius{}",
                 "refId": "A",
                 "instant": true,
                 "range": false,
@@ -164,7 +164,7 @@
               },
               "datasourceUid": "oti-prometheus",
               "model": {
-                "expr": "1-oti_device_reachable",
+                "expr": "1-oti_device_reachable{}",
                 "refId": "A",
                 "instant": true,
                 "range": false,
@@ -297,7 +297,7 @@
         },
         {
           "uid": "oti-interface-down",
-          "title": "Interfaz caída (Interface Down)",
+          "title": "Interfaz caÃ­da (Interface Down)",
           "condition": "C",
           "data": [
             {
@@ -357,8 +357,8 @@
           "execErrState": "Error",
           "for": "30s",
           "annotations": {
-            "summary": "Interfaz caída: {{ $labels.interface }} ({{ $labels.if_name }}) en {{ $labels.device }}",
-            "description": "La interfaz {{ $labels.if_name }} ({{ $labels.if_alias }}) del equipo {{ $labels.device }} está operativamente caída (oper_status=down) mientras está administrativamente habilitada (admin_status=up)."
+            "summary": "Interfaz caÃ­da: {{ $labels.interface }} ({{ $labels.if_name }}) en {{ $labels.device }}",
+            "description": "La interfaz {{ $labels.if_name }} ({{ $labels.if_alias }}) del equipo {{ $labels.device }} estÃ¡ operativamente caÃ­da (oper_status=down) mientras estÃ¡ administrativamente habilitada (admin_status=up)."
           },
           "labels": {
             "mode": "real",
@@ -430,7 +430,7 @@
           "for": "60s",
           "annotations": {
             "summary": "Interfaz desaparecida en {{ $labels.device }}",
-            "description": "Una interfaz previamente descubierta en {{ $labels.device }} ha dejado de reportar métricas durante 5 minutos. Puede indicar fallo de recolección o eliminación de la interfaz."
+            "description": "Una interfaz previamente descubierta en {{ $labels.device }} ha dejado de reportar mÃ©tricas durante 5 minutos. Puede indicar fallo de recolecciÃ³n o eliminaciÃ³n de la interfaz."
           },
           "labels": {
             "mode": "real",
