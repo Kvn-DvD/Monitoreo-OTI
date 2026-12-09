@@ -19,7 +19,7 @@ def env(tmp_path):
             elif 'oti_demo_' in query:result=[{'metric':{},'value':[now,str(now-(90 if state['feed_stale'] else 0))]}]
             else:
                 for name,value in names.items():
-                    if query.startswith('oti_device_'+name+'{'):result=[{'metric':{'device_id':'sw-demo-01'},'value':[now,str(value)]}]
+                    if query.startswith('oti_device_'+name):result=[{'metric':{'device_id':'sw-demo-01'},'value':[now,str(value)]}]
             return httpx.Response(200,json={'status':'success','data':{'resultType':'vector','result':result}})
         if req.url.path.endswith('/api/dashboards/uid/oti-v2-metricas'):
             return httpx.Response(200 if state['grafana_ready'] else 503,json={'dashboard':{'uid':'oti-v2-metricas'}})

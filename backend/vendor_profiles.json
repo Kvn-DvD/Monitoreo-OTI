@@ -1,0 +1,239 @@
+{
+  "version": "1.0",
+  "profiles": [
+    {
+      "id": "cisco-ios-xe",
+      "label": "Cisco IOS / IOS-XE (Catalyst Switch)",
+      "vendor": "Cisco",
+      "device_type": "switch",
+      "default_protocol": "snmp",
+      "oids": {
+        "cpu_oid": "1.3.6.1.4.1.9.9.109.1.1.1.1.8.1",
+        "temperature_oid": "1.3.6.1.4.1.9.9.13.1.3.1.3.1001",
+        "psu_oids": [
+          "1.3.6.1.4.1.9.9.117.1.1.1.1.2",
+          "1.3.6.1.4.1.9.9.117.1.1.1.1.3",
+          "1.3.6.1.4.1.9.9.117.1.1.1.1.4"
+        ],
+        "fan_oids": [
+          "1.3.6.1.4.1.9.9.13.1.4.1.3.1001",
+          "1.3.6.1.4.1.9.9.13.1.4.1.3.1002",
+          "1.3.6.1.4.1.9.9.13.1.4.1.3.1003"
+        ],
+        "clients_oid": null
+      },
+      "scale_factors": {
+        "temperature": 1,
+        "cpu": 1
+      },
+      "description": "Cisco Catalyst switches (2960, 3560, 3650, 3850, 9200, 9300, 9400, 9500, 9600) usando CISCO-PROCESS-MIB y CISCO-ENVMON-MIB. CPU en % (entero). Temperatura en °C (entero). PSU y Fan status: 1=ok, 2=warning, 3=critical, 4=not present."
+    },
+    {
+      "id": "cisco-nxos",
+      "label": "Cisco NX-OS (Nexus Datacenter Switch)",
+      "vendor": "Cisco",
+      "device_type": "switch",
+      "default_protocol": "snmp",
+      "oids": {
+        "cpu_oid": "1.3.6.1.4.1.9.9.305.1.1.1.0",
+        "temperature_oid": "1.3.6.1.4.1.9.9.91.1.1.1.1.4.1001",
+        "psu_oids": [
+          "1.3.6.1.4.1.9.9.117.1.1.1.1.2",
+          "1.3.6.1.4.1.9.9.117.1.1.1.1.3"
+        ],
+        "fan_oids": [
+          "1.3.6.1.4.1.9.9.13.1.4.1.3.1001",
+          "1.3.6.1.4.1.9.9.13.1.4.1.3.1002"
+        ],
+        "clients_oid": null
+      },
+      "scale_factors": {
+        "temperature": 1,
+        "cpu": 1
+      },
+      "description": "Cisco Nexus 9000/7000/5000/3000 series con NX-OS. CPU usando CISCO-SYSTEM-EXT-MIB (5 min average). Temperatura y sensores via CISCO-ENTITY-SENSOR-MIB. PSU/Fan status estándar Cisco."
+    },
+    {
+      "id": "cisco-wireless",
+      "label": "Cisco Wireless / EWC / Catalyst 9100 (Access Point)",
+      "vendor": "Cisco",
+      "device_type": "ap",
+      "default_protocol": "snmp",
+      "oids": {
+        "cpu_oid": "1.3.6.1.4.1.9.9.109.1.1.1.1.8.1",
+        "temperature_oid": "1.3.6.1.4.1.9.9.13.1.3.1.3.1001",
+        "psu_oids": null,
+        "fan_oids": null,
+        "clients_oid": "1.3.6.1.4.1.9.9.513.1.1.1.1.14"
+      },
+      "scale_factors": {
+        "temperature": 1,
+        "cpu": 1
+      },
+      "description": "Cisco APs (Catalyst 9100, 9115, 9117, 9120, 9124, 9130, 9136, Aironet 1560, 1815, 2800, 3800, 4800) y controladoras EWC/Catalyst 9800. Clientes conectados via CISCO-LWAPP-AP-MIB (cLApNumClients). CPU y temperatura via MIBs estándar de entidad."
+    },
+    {
+      "id": "tp-link-omada-switch",
+      "label": "TP-Link Omada / JetStream (Switch)",
+      "vendor": "TP-Link",
+      "device_type": "switch",
+      "default_protocol": "snmp",
+      "oids": {
+        "cpu_oid": "1.3.6.1.4.1.11863.1.1.1.1.2.1.0",
+        "temperature_oid": "1.3.6.1.4.1.11863.1.1.1.1.3.1.0",
+        "psu_oids": [
+          "1.3.6.1.4.1.11863.1.1.1.1.4.1.0",
+          "1.3.6.1.4.1.11863.1.1.1.1.4.2.0"
+        ],
+        "fan_oids": [
+          "1.3.6.1.4.1.11863.1.1.1.1.5.1.0",
+          "1.3.6.1.4.1.11863.1.1.1.1.5.2.0"
+        ],
+        "clients_oid": null
+      },
+      "scale_factors": {
+        "temperature": 10,
+        "cpu": 1
+      },
+      "description": "TP-Link switches Omada (TL-SG2210, TL-SG3210, TL-SG3428, TL-SG3452, TL-SX3206) y JetStream (T2600G, T3700G). OIDs de TPLINK-SYSMONITOR-MIB. **Temperatura reportada en décimas de °C** (dividir por 10). CPU en %."
+    },
+    {
+      "id": "tp-link-omada-eap",
+      "label": "TP-Link Omada EAP Series (Access Point)",
+      "vendor": "TP-Link",
+      "device_type": "ap",
+      "default_protocol": "snmp",
+      "oids": {
+        "cpu_oid": "1.3.6.1.2.1.25.3.3.1.2.1",
+        "temperature_oid": "1.3.6.1.4.1.11863.1.1.1.1.3.1.0",
+        "psu_oids": null,
+        "fan_oids": null,
+        "clients_oid": "1.3.6.1.4.1.11863.1.1.1.1.6.1.0"
+      },
+      "scale_factors": {
+        "temperature": 10,
+        "cpu": 100
+      },
+      "description": "TP-Link EAP (EAP225, EAP245, EAP610, EAP620 HD, EAP650, EAP660 HD, EAP670, EAP683). CPU via HOST-RESOURCES-MIB (hrProcessorLoad) - **reportado en centésimas de % (dividir por 100)**. Temperatura en décimas de °C. Clientes conectados via TPLINK-EAP-MIB (tplEapStationCount)."
+    },
+    {
+      "id": "huawei-vrp",
+      "label": "Huawei VRP (Switch / Campus)",
+      "vendor": "Huawei",
+      "device_type": "both",
+      "default_protocol": "snmp",
+      "oids": {
+        "cpu_oid": "1.3.6.1.4.1.2011.6.3.4.1.1.1.5.1",
+        "temperature_oid": "1.3.6.1.4.1.2011.5.25.31.1.1.3.1.2.1",
+        "psu_oids": [
+          "1.3.6.1.4.1.2011.5.25.31.1.1.4.1.2.1",
+          "1.3.6.1.4.1.2011.5.25.31.1.1.4.1.2.2"
+        ],
+        "fan_oids": [
+          "1.3.6.1.4.1.2011.5.25.31.1.1.3.1.2.1",
+          "1.3.6.1.4.1.2011.5.25.31.1.1.3.1.2.2",
+          "1.3.6.1.4.1.2011.5.25.31.1.1.3.1.2.3"
+        ],
+        "clients_oid": "1.3.6.1.4.1.2011.6.139.11.1.1.1.1.5"
+      },
+      "scale_factors": {
+        "temperature": 10,
+        "cpu": 1
+      },
+      "description": "Huawei switches CloudEngine (CE6800, CE8800, CE12800), Campus (S5700, S5720, S5730, S6700, S7700, S9700) y APs (AP4050, AP6050). OIDs de HUAWEI-ENTITY-EXTENT-MIB. **Temperatura en décimas de °C**. CPU en % (1 min avg). Clientes AP via HUAWEI-WLAN-AP-MIB."
+    },
+    {
+      "id": "aruba-cx",
+      "label": "ArubaOS / Aruba CX (Switch y AP)",
+      "vendor": "Aruba",
+      "device_type": "both",
+      "default_protocol": "snmp",
+      "oids": {
+        "cpu_oid": "1.3.6.1.4.1.14823.2.2.1.2.1.4.1.2.1",
+        "temperature_oid": "1.3.6.1.4.1.14823.2.2.1.2.1.5.1.2.1",
+        "psu_oids": [
+          "1.3.6.1.4.1.14823.2.2.1.2.1.3.1.2.1",
+          "1.3.6.1.4.1.14823.2.2.1.2.1.3.1.2.2"
+        ],
+        "fan_oids": [
+          "1.3.6.1.4.1.14823.2.2.1.2.1.2.1.2.1",
+          "1.3.6.1.4.1.14823.2.2.1.2.1.2.1.2.2"
+        ],
+        "clients_oid": "1.3.6.1.4.1.14823.2.2.1.5.1.1.1.1.5"
+      },
+      "scale_factors": {
+        "temperature": 1,
+        "cpu": 1
+      },
+      "description": "Aruba CX switches (6000, 6100, 6200, 6300, 6400, 8320, 8325, 8360, 8400, 9300, 10000) y APs (AP-505, AP-515, AP-535, AP-555, AP-575, AP-585, AP-635, AP-655). OIDs de ARUBAWIRED-MIB y WLSX-SYSTEMEXT-MIB. CPU en %. Temperatura en °C. Clientes via WLSX-MIB."
+    },
+    {
+      "id": "mikrotik-routeros",
+      "label": "MikroTik RouterOS (Switch / Router / AP)",
+      "vendor": "MikroTik",
+      "device_type": "both",
+      "default_protocol": "snmp",
+      "oids": {
+        "cpu_oid": "1.3.6.1.4.1.14988.1.1.3.10.0",
+        "temperature_oid": "1.3.6.1.4.1.14988.1.1.3.11.0",
+        "psu_oids": [
+          "1.3.6.1.4.1.14988.1.1.3.12.1.3.1",
+          "1.3.6.1.4.1.14988.1.1.3.12.2.3.1"
+        ],
+        "fan_oids": [
+          "1.3.6.1.4.1.14988.1.1.3.13.1.3.1"
+        ],
+        "clients_oid": "1.3.6.1.4.1.14988.1.1.1.2.1.3.1"
+      },
+      "scale_factors": {
+        "temperature": 1,
+        "cpu": 1
+      },
+      "description": "MikroTik CRS (CRS305, CRS309, CRS317, CRS326, CRS328, CRS354), CCR, RB y wAP/cAP. OIDs de MIKROTIK-MIB. CPU en % (system cpu load). Temperatura en °C (sensor onboard). PSU/Fan status: 1=ok, 2=fail. Clientes wireless via registration-table."
+    },
+    {
+      "id": "juniper-junos",
+      "label": "Juniper Junos (Switch / Router)",
+      "vendor": "Juniper",
+      "device_type": "switch",
+      "default_protocol": "snmp",
+      "oids": {
+        "cpu_oid": "1.3.6.1.4.1.2636.3.1.13.1.8.1.1.0",
+        "temperature_oid": "1.3.6.1.4.1.2636.3.1.13.1.7.1.3.1001",
+        "psu_oids": [
+          "1.3.6.1.4.1.2636.3.1.13.1.6.1.2.1",
+          "1.3.6.1.4.1.2636.3.1.13.1.6.1.2.2"
+        ],
+        "fan_oids": [
+          "1.3.6.1.4.1.2636.3.1.13.1.5.1.2.1",
+          "1.3.6.1.4.1.2636.3.1.13.1.5.1.2.2"
+        ],
+        "clients_oid": null
+      },
+      "scale_factors": {
+        "temperature": 1,
+        "cpu": 1
+      },
+      "description": "Juniper switches EX (EX2300, EX3400, EX4300, EX4400, EX4600, EX4650, EX9200) y QFX (QFX5100, QFX5110, QFX5120, QFX5200, QFX5210). OIDs de JUNIPER-MIB (jnxOperatingCPU, jnxOperatingTemp, jnxPowerSupply, jnxFan). CPU en %. Temperatura en °C."
+    },
+    {
+      "id": "generic-rfc",
+      "label": "Genérico RFC Standard (MIB-II / HOST-RESOURCES-MIB)",
+      "vendor": "Genérico",
+      "device_type": "both",
+      "default_protocol": "snmp",
+      "oids": {
+        "cpu_oid": "1.3.6.1.2.1.25.3.3.1.2.1",
+        "temperature_oid": null,
+        "psu_oids": null,
+        "fan_oids": null,
+        "clients_oid": null
+      },
+      "scale_factors": {
+        "temperature": 1,
+        "cpu": 100
+      },
+      "description": "Fallback universal para cualquier dispositivo SNMP. Solo CPU via HOST-RESOURCES-MIB (hrProcessorLoad) - **reportado en centésimas de % (dividir por 100)**. No incluye temperatura, PSU, ventiladores ni clientes. Úsese solo cuando no exista perfil específico para el fabricante."
+    }
+  ]
+}

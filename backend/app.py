@@ -5,21 +5,25 @@ from dataclasses import dataclass,field
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
-import asyncio,hashlib,json,logging,os,platform,re,secrets,sqlite3,time
+import asyncio,csv,datetime,hashlib,json,logging,os,platform,re,secrets,sqlite3,shutil,tempfile,time
 
 import httpx
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError,InvalidHashError
 from fastapi import FastAPI,HTTPException,Request
-from fastapi.responses import FileResponse,JSONResponse,StreamingResponse
+from fastapi.responses import FileResponse,JSONResponse,Response,StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel,Field
 from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from backend.notifications import NotificationService,NotificationSettings,NotificationError,TestMail,TestWhatsApp,GrafanaNotification
+from backend.notifications import NotificationService,NotificationSettings,NotificationError,TestMail,TestWhatsApp,GrafanaNotification,MaintenanceWindowInput
 from backend.whatsapp import EvolutionClient,WhatsAppError
 from backend.equipment import EquipmentStore,EquipmentInput,ControllerInput,FacultyInput,ZoneInput
+from backend.topology import build_topology, TopologyData
+from backend.reports import build_report, build_excel, build_pdf
+from backend.traps import process_trap
+from backend.correlation import CorrelationEngine
 
 ROOT=Path(__file__).resolve().parents[1]
 PH=PasswordHasher()
@@ -32,15 +36,17 @@ class Settings:
     data_dir:Path=field(default_factory=lambda:Path(os.getenv('OTI_DATA_DIR',ROOT/'data/v2/app')))
     bootstrap_file:Path=field(default_factory=lambda:Path(os.getenv('OTI_BOOTSTRAP_FILE',ROOT/'.runtime/v2/bootstrap.json')))
     frontend_dir:Path=field(default_factory=lambda:Path(os.getenv('OTI_FRONTEND_DIR',ROOT/'frontend/dist')))
-    prometheus_url:str=field(default_factory=lambda:os.getenv('OTI_PROMETHEUS_URL','http://127.0.0.1:9090'))
+    prometheus_urls:list[str]=field(default_factory=lambda:[u.strip() for u in os.getenv('OTI_PROMETHEUS_URLS','http://127.0.0.1:9090').split(',') if u.strip()])
     grafana_url:str=field(default_factory=lambda:os.getenv('OTI_GRAFANA_URL','http://127.0.0.1:3300/grafana'))
     demo_url:str=field(default_factory=lambda:os.getenv('OTI_DEMO_URL','http://127.0.0.1:8766'))
     feed_token:str=field(default_factory=lambda:os.getenv('OTI_FEED_TOKEN',''))
+    trap_token:str=field(default_factory=lambda:os.getenv('OTI_TRAP_TOKEN',''))
     public_origin:str=field(default_factory=lambda:os.getenv('OTI_PUBLIC_ORIGIN','http://127.0.0.1:8080'))
     secure_cookie:bool=field(default_factory=lambda:os.getenv('OTI_COOKIE_SECURE','false').lower()=='true')
     testing:bool=False
     ephemeral_bootstrap:bool=field(default_factory=lambda:os.getenv('OTI_EPHEMERAL_BOOTSTRAP','false').lower()=='true')
     local_smtp_port:int=field(default_factory=lambda:int(os.getenv('OTI_LOCAL_SMTP_PORT','1026')))
+    demo_enabled:bool=field(default_factory=lambda:os.getenv('OTI_ENABLE_DEMO','true').strip().lower() not in ('0','false','no','off',''))
 
 class Login(BaseModel):
     username:str=Field(min_length=1,max_length=80)
@@ -135,6 +141,8 @@ def create_app(settings:Settings|None=None,transport=None):
     equipment=EquipmentStore(s.data_dir)
     dummy_hash=PH.hash(secrets.token_urlsafe(24))
     notifications=NotificationService(s.data_dir,urlsplit(s.demo_url).hostname or '127.0.0.1',s.local_smtp_port)
+    correlation=CorrelationEngine(equipment)
+    notifications.correlation=correlation
     probe_interval_seconds=max(15,min(300,int(os.getenv('OTI_PROBE_INTERVAL_SECONDS','30'))))
 
     @contextmanager
@@ -194,15 +202,20 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @asynccontextmanager
     async def lifespan(app):
+        print("DEBUG lifespan: starting")
         initialize()
         notifications.initialize()
+        print("DEBUG lifespan: calling equipment.initialize()")
         equipment.initialize()
+        print("DEBUG lifespan: equipment.initialize() done")
+        correlation.refresh(force=True)
         if s.ephemeral_bootstrap and s.bootstrap_file.exists():
             if s.bootstrap_file.resolve().parent!=s.data_dir.resolve() or s.bootstrap_file.name!='bootstrap.seed.json':raise RuntimeError('Ruta de la semilla temporal inválida.')
             s.bootstrap_file.unlink()
         app.state.http=httpx.AsyncClient(timeout=8,follow_redirects=False,transport=transport)
         app.state.notifications=notifications
         app.state.equipment=equipment
+        app.state.correlation=correlation
         async def deliver_pending():
             while True:
                 try:await asyncio.to_thread(notifications.deliver_one)
@@ -237,7 +250,7 @@ def create_app(settings:Settings|None=None,transport=None):
                             logging.exception('No se pudo comprobar el equipo %s (%s).',item['name'],item['management_ip'])
                             available=False
                 labels={
-                    'mode':'real','device':item['name'],'device_id':item['id'],
+                    'device':item['name'],'device_id':item['id'],
                     'management_ip':item['management_ip'],'faculty':item['faculty'],
                     'alertname':'Equipo sin respuesta',
                 }
@@ -251,6 +264,8 @@ def create_app(settings:Settings|None=None,transport=None):
                 except Exception:
                     logging.exception('No se pudo registrar la alerta de conectividad del equipo %s.',item['name'])
             await asyncio.gather(*(inspect(item) for item in devices))
+            try:await asyncio.to_thread(notifications.release_expired_suppressions)
+            except Exception:logging.exception('No se pudo liberar la supresión en cascada de alertas.')
         async def monitor_network():
             while True:
                 try:await monitor_cycle()
@@ -323,8 +338,8 @@ def create_app(settings:Settings|None=None,transport=None):
     @app.middleware('http')
     async def access(request,call_next):
         path=request.url.path
-        if path=='/api/notifications/events':
-            if request.method!='POST' or not s.feed_token or not secrets.compare_digest(request.headers.get('authorization',''),'Bearer '+s.feed_token):
+        if path=='/api/notifications/events' and request.method=='POST':
+            if not s.feed_token or not secrets.compare_digest(request.headers.get('authorization',''),'Bearer '+s.feed_token):
                 return JSONResponse({'detail':'Notificación no autorizada.'},401)
         if request.method not in ('GET','HEAD','OPTIONS'):
             origin=request.headers.get('origin')
@@ -333,7 +348,8 @@ def create_app(settings:Settings|None=None,transport=None):
             try:
                 if int(request.headers.get('content-length','0'))>1_000_000:return JSONResponse({'detail':'Petición demasiado grande.'},413)
             except ValueError:return JSONResponse({'detail':'Petición inválida.'},400)
-        protected=(path.startswith('/api/') and path not in ('/api/health','/api/ready','/api/auth/login','/api/notifications/events')) or path.startswith('/grafana')
+        public_feed=path=='/api/notifications/events' and request.method=='POST'
+        protected=(path.startswith('/api/') and path not in ('/api/health','/api/ready','/api/auth/login') and not public_feed) or path.startswith('/grafana')
         if protected:
             u=current(request)
             if not u:return JSONResponse({'detail':'Inicia sesión para continuar.'},401,headers={'Cache-Control':'no-store'})
@@ -357,14 +373,159 @@ def create_app(settings:Settings|None=None,transport=None):
         require(request)
         return {'version':VERSION,'mode':'real','platform':platform.system().lower(),'architecture':platform.machine(),'container':Path('/.dockerenv').is_file(),'deployment':os.getenv('OTI_DEPLOYMENT','local'),'origin':s.public_origin}
 
+    @app.post('/api/system/backup')
+    def system_backup(request:Request):
+        u=require_perm(request,'config','edit')
+        import tempfile, tarfile
+        from pathlib import Path
+        # Crear backup de la BD SQLite usando backup API
+        with tempfile.NamedTemporaryFile(suffix='.db', delete=False) as tmp_db:
+            tmp_db_path = tmp_db.name
+        try:
+            with db() as con:
+                backup_con = sqlite3.connect(tmp_db_path)
+                con.backup(backup_con)
+                backup_con.close()
+            # Crear tar.gz con la BD y claves
+            with tempfile.NamedTemporaryFile(suffix='.tar.gz', delete=False) as tmp_archive:
+                tmp_archive_path = tmp_archive.name
+            with tarfile.open(tmp_archive_path, 'w:gz') as tar:
+                tar.add(tmp_db_path, arcname='oti.sqlite3')
+                # Incluir claves de cifrado
+                for key_name in ('equipment.key', 'notification.key'):
+                    key_path = s.data_dir / key_name
+                    if key_path.exists():
+                        tar.add(key_path, arcname=f'keys/{key_name}')
+                # Incluir telegraf.secrets.env si existe
+                telegraf_secrets = s.data_dir / 'telegraf.secrets.env'
+                if telegraf_secrets.exists():
+                    tar.add(telegraf_secrets, arcname='telegraf.secrets.env')
+            # Calcular SHA256
+            import hashlib
+            sha256_hash = hashlib.sha256()
+            with open(tmp_archive_path, 'rb') as f:
+                for chunk in iter(lambda: f.read(8192), b''):
+                    sha256_hash.update(chunk)
+            sha256_hex = sha256_hash.hexdigest()
+            # Devolver archivo
+            from fastapi.responses import FileResponse
+            response = FileResponse(
+                tmp_archive_path,
+                media_type='application/gzip',
+                filename=f'oti-backup-{datetime.datetime.now().strftime("%Y%m%dT%H%M%S")}.tar.gz',
+                headers={
+                    'X-Backup-SHA256': sha256_hex,
+                    'X-Backup-Version': '2',
+                }
+            )
+            audit(u['id'], 'Backup del sistema', f'SHA256: {sha256_hex}')
+            return response
+        finally:
+            # Limpiar archivos temporales
+            for p in (tmp_db_path, tmp_archive_path):
+                try:
+                    Path(p).unlink(missing_ok=True)
+                except Exception:
+                    pass
+
+    @app.post('/api/system/restore')
+    async def system_restore(request:Request):
+        u=require_perm(request,'config','edit')
+        import tempfile, tarfile, hashlib
+        from pathlib import Path
+        form = await request.form()
+        file = form.get('file')
+        if not file or not hasattr(file, 'file'):
+            raise HTTPException(400, 'Se requiere un archivo .tar.gz')
+        # Leer archivo y verificar SHA256
+        content = await file.read()
+        sha256_hash = hashlib.sha256(content).hexdigest()
+        provided_sha256 = request.headers.get('X-Backup-SHA256')
+        if provided_sha256 and provided_sha256 != sha256_hash:
+            raise HTTPException(400, f'Checksum SHA256 no coincide: esperado {provided_sha256}, calculado {sha256_hash}')
+        # Extraer tar.gz
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmpdir_path = Path(tmpdir)
+            archive_path = tmpdir_path / 'backup.tar.gz'
+            archive_path.write_bytes(content)
+            with tarfile.open(archive_path, 'r:gz') as tar:
+                tar.extractall(tmpdir_path)
+            # Verificar estructura
+            db_path = tmpdir_path / 'oti.sqlite3'
+            if not db_path.exists():
+                raise HTTPException(400, 'Backup inválido: falta oti.sqlite3')
+            # Restaurar BD
+            with db() as con:
+                new_con = sqlite3.connect(db_path)
+                new_con.backup(con)
+                new_con.close()
+            # Restaurar claves
+            keys_dir = tmpdir_path / 'keys'
+            if keys_dir.exists():
+                for key_name in ('equipment.key', 'notification.key'):
+                    src = keys_dir / key_name
+                    if src.exists():
+                        dest = s.data_dir / key_name
+                        shutil.copy2(src, dest)
+                        if os.name != 'nt':
+                            dest.chmod(0o600)
+            # Restaurar telegraf.secrets.env
+            telegraf_secrets = tmpdir_path / 'telegraf.secrets.env'
+            if telegraf_secrets.exists():
+                dest = s.data_dir / 'telegraf.secrets.env'
+                shutil.copy2(telegraf_secrets, dest)
+                if os.name != 'nt':
+                    dest.chmod(0o600)
+        # Recargar configuraciones
+        equipment.regenerate_telegraf()
+        audit(u['id'], 'Restauración del sistema', 'Backup restaurado correctamente')
+        return {'status': 'ok', 'message': 'Sistema restaurado. Reinicia los servicios para aplicar cambios.'}
+
+    @app.post('/api/system/reload-prometheus')
+    async def reload_prometheus(request: Request):
+        """Dispara reload en caliente (/-/reload) en todas las instancias de Prometheus configuradas."""
+        u = require_perm(request, 'config', 'edit')
+        results = []
+        for url in s.prometheus_urls:
+            try:
+                # Prometheus reload endpoint is /-/reload (POST)
+                reload_url = url.rstrip('/') + '/-/reload'
+                response = await app.state.http.post(reload_url, timeout=10.0)
+                results.append({
+                    'url': url,
+                    'success': response.is_success,
+                    'status': response.status_code,
+                    'message': 'Recarga exitosa' if response.is_success else response.text[:200]
+                })
+            except httpx.HTTPError as e:
+                results.append({
+                    'url': url,
+                    'success': False,
+                    'status': 0,
+                    'message': f'Error de conexión: {e}'
+                })
+        all_ok = all(r['success'] for r in results)
+        audit(u['id'], 'Recarga de Prometheus', f'{sum(r["success"] for r in results)}/{len(results)} instancias')
+        return JSONResponse(
+            {'reloaded': all_ok, 'results': results},
+            status_code=200 if all_ok else 502
+        )
+
     @app.get('/api/ready')
     async def readiness():
         checks={}
         with db() as con:checks['database']=con.execute('SELECT 1').fetchone()[0]==1
-        try:
-            response=await app.state.http.get(s.prometheus_url+'/api/v1/status/runtimeinfo')
-            checks['metrics']=response.is_success and bool(response.json().get('data'))
-        except (httpx.HTTPError,ValueError,KeyError,TypeError,IndexError):checks['metrics']=False
+        # Check Prometheus with fallback
+        prometheus_healthy = False
+        for url in s.prometheus_urls:
+            try:
+                response = await app.state.http.get(url + '/api/v1/status/runtimeinfo')
+                if response.is_success and bool(response.json().get('data')):
+                    prometheus_healthy = True
+                    break
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
+                continue
+        checks['metrics'] = prometheus_healthy
         try:
             response=await app.state.http.get(s.grafana_url+'/api/dashboards/uid/oti-v2-metricas',headers={'X-WEBAUTH-USER':'oti-readiness','X-WEBAUTH-ROLE':'Viewer'})
             checks['graphics']=response.is_success and response.json().get('dashboard',{}).get('uid')=='oti-v2-metricas'
@@ -399,6 +560,15 @@ def create_app(settings:Settings|None=None,transport=None):
     def me(request:Request):
         u=require(request);return {'user':user_out(u),'csrf':u['csrf']}
 
+    @app.get('/api/config')
+    def app_config(request:Request):
+        require(request)
+        return {
+            'demo_enabled':s.demo_enabled,
+            'version':VERSION,
+            'deployment':os.getenv('OTI_DEPLOYMENT','local'),
+        }
+
     @app.post('/api/auth/logout')
     def logout(request:Request):
         u=require(request)
@@ -417,22 +587,31 @@ def create_app(settings:Settings|None=None,transport=None):
         audit(u['id'],'Contraseña propia actualizada');return {'ok':True}
 
     async def prom(expr):
-        try:
-            r=await app.state.http.get(s.prometheus_url+'/api/v1/query',params={'query':expr});r.raise_for_status();v=r.json()
-            if v.get('status')!='success':raise ValueError('Consulta no disponible')
-            return v['data']['result']
-        except (httpx.HTTPError,ValueError,KeyError):raise HTTPException(503,'No se pueden consultar las métricas. Revisa el servicio de recolección.')
+        """Query Prometheus with automatic fallback across configured URLs."""
+        last_error = None
+        for url in s.prometheus_urls:
+            try:
+                r = await app.state.http.get(url + '/api/v1/query', params={'query': expr})
+                r.raise_for_status()
+                v = r.json()
+                if v.get('status') != 'success':
+                    raise ValueError('Consulta no disponible')
+                return v['data']['result']
+            except (httpx.HTTPError, ValueError, KeyError) as e:
+                last_error = e
+                continue
+        raise HTTPException(503, f'No se pueden consultar las métricas en ninguna instancia de Prometheus. Último error: {last_error}')
 
     async def overview_data():
         devices=equipment.list_equipment()
         if not devices:
             return {'mode':'real','devices':[],'updated_at':None,'source_healthy':False,'faculties':[]}
         results=await asyncio.gather(
-            prom('timestamp(oti_device_uptime_centiseconds{mode="real"})'),
-            prom('oti_device_cpu_percent{mode="real"}'),
-            prom('oti_device_temperature_celsius{mode="real"}'),
-            prom('count by(device_id) (oti_interface_oper_status{mode="real"})'),
-            prom('sum by(device_id) (oti_interface_oper_status{mode="real"} == 1)'),
+            prom('timestamp(oti_device_uptime_centiseconds)'),
+            prom('oti_device_cpu_percent'),
+            prom('oti_device_temperature_celsius'),
+            prom('count by(device_id) (oti_interface_oper_status)'),
+            prom('sum by(device_id) (oti_interface_oper_status == 1)'),
         )
         uptime=results[0]
         metric_names=('cpu_percent','temperature_celsius','ports_total','ports_active')
@@ -460,7 +639,7 @@ def create_app(settings:Settings|None=None,transport=None):
             )
             output.append(d)
         feed=uptime
-        faults=await prom('sum by(device_id) ((oti_interface_admin_status{mode="real"} == 1) and (oti_interface_oper_status{mode="real"} == 0))')
+        faults=await prom('sum by(device_id) ((oti_interface_admin_status == 1) and (oti_interface_oper_status == 0))')
         faultmap={x['metric'].get('device_id'):float(x['value'][1]) for x in faults}
         for d in output:
             d['ports_without_link']=int(faultmap.get(d['id'],0)) if d['fresh'] and d['reachable']==1 else None
@@ -477,7 +656,7 @@ def create_app(settings:Settings|None=None,transport=None):
         stored=equipment.get_equipment(ident)
         if not stored:raise HTTPException(404,'Equipo no encontrado.')
         state=await overview_data();device=next(d for d in state['devices'] if d['id']==ident)
-        selector='mode="real",device_id='+json.dumps(ident)
+        selector='device_id='+json.dumps(ident)
         values=await asyncio.gather(prom('oti_interface_oper_status{'+selector+'}'),prom('oti_interface_admin_status{'+selector+'}'))
         oper={x['metric'].get('interface',x['metric'].get('interface_index','')):float(x['value'][1]) for x in values[0]}
         admin={x['metric'].get('interface',x['metric'].get('interface_index','')):float(x['value'][1]) for x in values[1]}
@@ -492,12 +671,14 @@ def create_app(settings:Settings|None=None,transport=None):
 
     @app.get('/api/alerts')
     async def alerts(request:Request):
-        require(request);rows=await grafana_json('api/alertmanager/grafana/api/v2/alerts')
+        require(request)
+        await asyncio.to_thread(notifications.release_expired_suppressions)
+        rows=await grafana_json('api/alertmanager/grafana/api/v2/alerts')
         output=[]
         with db() as con:
             for row in rows:
                 labels=row.get('labels',{})
-                if labels.get('mode') not in ('real','production'):continue
+                if labels.get('mode')=='demo' or labels.get('job')=='oti-demo':continue
                 fp=hashlib.sha256(json.dumps({'alert':labels.get('alertname'),'device':labels.get('device_id','sistema'),'starts':row.get('startsAt')},sort_keys=True).encode()).hexdigest()[:24]
                 ack=con.execute('SELECT acknowledgements.at,users.name FROM acknowledgements JOIN users ON users.id=acknowledgements.user_id WHERE fingerprint=?',(fp,)).fetchone()
                 output.append({'id':fp,'labels':labels,'annotations':row.get('annotations',{}),'starts_at':row.get('startsAt'),'state':row.get('status',{}).get('state','active'),'acknowledgement':dict(ack) if ack else None})
@@ -508,7 +689,7 @@ def create_app(settings:Settings|None=None,transport=None):
                 device=equipment.get_equipment(ident)
                 if not device:continue
                 labels={
-                    'mode':'real','device':device['name'],'device_id':ident,
+                    'device':device['name'],'device_id':ident,
                     'management_ip':device['management_ip'],'faculty':device['faculty'],
                     'alertname':'Equipo sin respuesta','oti_event':'unreachable','severity':'critical',
                 }
@@ -521,7 +702,23 @@ def create_app(settings:Settings|None=None,transport=None):
                     'starts_at':event['starts_at'],'state':'active',
                     'acknowledgement':dict(ack) if ack else None,
                 })
+        for item in output:
+            row=notifications.correlation_for(item['labels'].get('device_id',''))
+            item['is_root_cause']=bool(row and row['is_root_cause'])
+            item['suppressed_count']=row['suppressed_count'] if row else 0
+            item['suppressed_by']=row['suppressed_by'] if row else None
+            item['correlation_reason']=row['correlation_reason'] if row else ''
+            item['suppressed']=bool(row and row['state']=='suppressed')
+            window=notifications.maintenance_for(item['labels'])
+            item['silenced_by_maintenance']=bool(window)
+            item['maintenance_window_name']=window['name'] if window else ''
         return {'alerts':output,'mode':'real'}
+
+    @app.get('/api/alerts/correlated-summary')
+    async def alerts_correlated_summary(request:Request):
+        require(request)
+        await asyncio.to_thread(notifications.release_expired_suppressions)
+        return notifications.correlated_summary()
 
     @app.post('/api/alerts/{fingerprint}/acknowledge')
     def acknowledge(fingerprint:str,request:Request):
@@ -535,11 +732,16 @@ def create_app(settings:Settings|None=None,transport=None):
             r=await app.state.http.request(method,s.demo_url+path,headers={'X-OTI-Internal':s.feed_token},json=body);r.raise_for_status();return r.json()
         except (httpx.HTTPError,ValueError):raise HTTPException(503,'El servicio de demostración no está disponible.')
 
+    def require_demo():
+        if not s.demo_enabled:
+            raise HTTPException(403,'El entorno de demostración está deshabilitado en producción.')
+
     @app.get('/api/demo')
-    async def demo(request:Request):require_perm(request,'demo','view');v=await feed('/api/state');return {'scenario':v['scenario'],'scenario_name':v['scenario_name']}
+    async def demo(request:Request):
+        require_perm(request,'demo','view');require_demo();v=await feed('/api/state');return {'scenario':v['scenario'],'scenario_name':v['scenario_name']}
     @app.post('/api/demo')
     async def demo_change(body:Scenario,request:Request):
-        u=require_perm(request,'demo','change_scenario');result=await feed('/api/scenario','POST',{'scenario':body.scenario});audit(u['id'],'Escenario de demostración',body.scenario);return result
+        u=require_perm(request,'demo','change_scenario');require_demo();result=await feed('/api/scenario','POST',{'scenario':body.scenario});audit(u['id'],'Escenario de demostración',body.scenario);return result
     @app.get('/api/mail')
     async def mail(request:Request):
         require_perm(request,'demo','view');return {'messages':await feed('/api/inbox')}
@@ -562,8 +764,18 @@ def create_app(settings:Settings|None=None,transport=None):
         require(request)
         return {'equipment':equipment.list_equipment()}
 
+    @app.get('/api/equipment/vendor-profiles')
+    def equipment_vendor_profiles(request:Request, device_type: str | None = None):
+        require(request)
+        profiles = equipment.get_vendor_profiles(device_type)
+        return {'profiles': profiles}
+
     @app.post('/api/equipment',status_code=201)
     def equipment_create(body:EquipmentInput,request:Request):
+        print(f"DEBUG ENDPOINT CALLED: vendor_profile={getattr(body, 'vendor_profile', 'MISSING')}", flush=True)
+        vp = getattr(body, 'vendor_profile', 'MISSING')
+        if vp == 'MISSING':
+            raise HTTPException(400, f"vendor_profile missing from body: {body.model_dump()}")
         module='wifi' if body.equipment_type=='Access Point' else 'switches'
         u=require_perm(request,module,'create')
         try:
@@ -572,7 +784,19 @@ def create_app(settings:Settings|None=None,transport=None):
             raise HTTPException(409,'Ya existe un equipo con esa IP y puerto de monitoreo.')
         except ValueError as error:
             raise HTTPException(400,str(error))
+        except Exception as e:
+            print(f"DEBUG endpoint ERROR: {e}", flush=True)
+            raise
         audit(u['id'],'Equipo de red creado',f'{item["name"]} · {item["management_ip"]}')
+        # Verificación opcional de métricas post-onboarding
+        verify = request.query_params.get('verify', '').lower() == 'true'
+        if verify:
+            import asyncio
+            try:
+                result = asyncio.run(equipment.verify_equipment_metrics(item['id'], http=app.state.http))
+                item['verification'] = result
+            except Exception:
+                pass
         return item
 
     @app.put('/api/equipment/{ident}')
@@ -588,6 +812,15 @@ def create_app(settings:Settings|None=None,transport=None):
             raise HTTPException(400,str(error))
         if item is None:raise HTTPException(404,'Equipo no encontrado.')
         audit(u['id'],'Equipo de red actualizado',f'{item["name"]} · {item["management_ip"]}')
+        # Verificación opcional de métricas post-actualización
+        verify = request.query_params.get('verify', '').lower() == 'true'
+        if verify:
+            import asyncio
+            try:
+                result = asyncio.run(equipment.verify_equipment_metrics(item['id'], http=app.state.http))
+                item['verification'] = result
+            except Exception:
+                pass
         return item
 
     @app.delete('/api/equipment/{ident}')
@@ -598,6 +831,81 @@ def create_app(settings:Settings|None=None,transport=None):
         equipment.delete_equipment(ident)
         audit(u['id'],'Equipo de red eliminado',f'{item["name"]} · {item["management_ip"]}')
         return {'ok':True}
+
+    @app.get('/api/equipment/bulk-template')
+    def equipment_bulk_template(request:Request):
+        """Descarga plantilla CSV para importación masiva de equipos."""
+        require_perm(request, 'switches', 'create')  # o 'wifi', 'create' - cualquiera de los dos módulos
+        from fastapi.responses import StreamingResponse
+        import io
+        csv_content = equipment.generate_bulk_template()
+        return StreamingResponse(
+            io.StringIO(csv_content),
+            media_type="text/csv",
+            headers={"Content-Disposition": "attachment; filename=plantilla_equipos_oti.csv"}
+        )
+
+    @app.post('/api/equipment/bulk')
+    async def equipment_bulk_import(request:Request):
+        """Importación masiva de equipos desde JSON o archivo CSV/XLSX."""
+        u = require_perm(request, 'switches', 'create')
+        
+        content_type = request.headers.get('content-type', '')
+        
+        items = []
+        dry_run = request.query_params.get('dry_run', '').lower() == 'true'
+        
+        if 'multipart/form-data' in content_type:
+            # Archivo subido
+            form = await request.form()
+            file = form.get('file')
+            if not file:
+                raise HTTPException(400, 'No se proporcionó archivo')
+            
+            filename = file.filename or ''
+            content = await file.read()
+            
+            if filename.endswith('.csv'):
+                # Parsear CSV
+                import io
+                text = content.decode('utf-8')
+                reader = csv.DictReader(io.StringIO(text))
+                items = [row for row in reader]
+            elif filename.endswith('.xlsx'):
+                # Parsear XLSX si openpyxl está disponible
+                try:
+                    import openpyxl
+                    import io
+                    wb = openpyxl.load_workbook(io.BytesIO(content))
+                    ws = wb.active
+                    headers = [cell.value for cell in ws[1]]
+                    for row in ws.iter_rows(min_row=2, values_only=True):
+                        if any(v is not None for v in row):
+                            items.append(dict(zip(headers, row)))
+                except ImportError:
+                    raise HTTPException(400, 'openpyxl no está instalado. Use CSV o instale openpyxl para XLSX.')
+            else:
+                raise HTTPException(400, 'Formato no soportado. Use .csv o .xlsx')
+        else:
+            # JSON body
+            body = await request.json()
+            items = body.get('items', [])
+            if not isinstance(items, list):
+                raise HTTPException(400, 'Se espera una lista de items en "items"')
+        
+        if not items:
+            raise HTTPException(400, 'No hay items para importar')
+        
+        # Procesar importación
+        try:
+            result = equipment.bulk_import_equipment(items, dry_run=dry_run, user_id=u['id'])
+        except Exception as e:
+            raise HTTPException(500, f'Error en importación: {str(e)}')
+        
+        if not dry_run and (result['created'] > 0 or result['updated'] > 0):
+            audit(u['id'], 'Importación masiva de equipos', f"Creados: {result['created']}, Actualizados: {result['updated']}, Fallidos: {result['failed']}")
+        
+        return result
 
     async def probe_equipment(item):
         if item.get('controller_id'):
@@ -652,6 +960,215 @@ def create_app(settings:Settings|None=None,transport=None):
             raise HTTPException(400,'Completa las credenciales del protocolo seleccionado.')
         audit(u['id'],'Lectura de conectividad solicitada',f'{item["name"]} · {result["message"]}')
         return result
+
+    @app.post('/api/equipment/{ident}/verify')
+    async def equipment_verify(ident:str,request:Request):
+        u=require(request)
+        item=equipment.get_equipment(ident)
+        module='wifi' if (item and item.get('equipment_type')=='Access Point') else 'switches'
+        if not (can(u,module,'view') or can(u,module,'sync')):
+            raise HTTPException(403,'Tu perfil no permite realizar esta acción.')
+        result=await equipment.verify_equipment_metrics(ident, http=app.state.http)
+        return result
+
+    @app.get('/api/equipment/{ident}/interfaces')
+    async def equipment_interfaces(ident:str,request:Request):
+        u=require(request)
+        item=equipment.get_equipment(ident)
+        if not item:raise HTTPException(404,'Equipo no encontrado.')
+        module='wifi' if item['equipment_type']=='Access Point' else 'switches'
+        if not (can(u,module,'view') or can(u,module,'sync')):
+            raise HTTPException(403,'Tu perfil no permite realizar esta acción.')
+        
+        # Helper para consultar Prometheus con fallback
+        async def prom_query(query: str, timeout: float = 10.0):
+            last_error = None
+            for url in s.prometheus_urls:
+                try:
+                    async with app.state.http.get(
+                        f'{url}/api/v1/query',
+                        params={'query': query},
+                        timeout=timeout
+                    ) as resp:
+                        resp.raise_for_status()
+                        data = resp.json()
+                        if data.get('status') == 'success':
+                            return data['data']['result']
+                except (httpx.HTTPError, ValueError, KeyError) as e:
+                    last_error = e
+                    continue
+            return None
+        
+        interfaces = []
+        try:
+            results = await prom_query(f'oti_interface_oper_status{{device_id="{ident}"}}')
+            if results is None:
+                return {'device_id': ident, 'device_name': item['name'], 'summary': 'No se pudo consultar Prometheus', 'interfaces': []}
+                
+            for result in results:
+                labels = result.get('metric', {})
+                if_index = labels.get('interface_index', '0')
+                if_name = labels.get('if_name', labels.get('interface', 'N/A'))
+                if_alias = labels.get('if_alias', '')
+                if_speed = labels.get('if_high_speed', labels.get('if_speed', '0'))
+                admin_status = labels.get('admin_status', '1')
+                oper_status = labels.get('oper_status', '2')
+                
+                # Obtener tráfico actual
+                rx_bytes = 0
+                tx_bytes = 0
+                try:
+                    rx_data = await prom_query(f'rate(oti_interface_rx_bytes_total{{device_id="{ident}",interface_index="{if_index}"}}[1m])', timeout=5.0)
+                    if rx_data: rx_bytes = float(rx_data[0]['value'][1])
+                except: pass
+                try:
+                    tx_data = await prom_query(f'rate(oti_interface_tx_bytes_total{{device_id="{ident}",interface_index="{if_index}"}}[1m])', timeout=5.0)
+                    if tx_data: tx_bytes = float(tx_data[0]['value'][1])
+                except: pass
+                
+                # Determinar estado
+                if admin_status == '2':
+                    status = 'admin_down'
+                elif oper_status == '1':
+                    status = 'up'
+                else:
+                    status = 'down'
+                
+                interfaces.append({
+                    'if_index': if_index,
+                    'name': if_name,
+                    'alias': if_alias,
+                    'speed_mbps': int(float(if_speed) / 1e6) if if_speed and float(if_speed) > 0 else 0,
+                    'admin_status': admin_status,
+                    'oper_status': oper_status,
+                    'status': status,
+                    'rx_mbps': round(rx_bytes * 8 / 1e6, 2),
+                    'tx_mbps': round(tx_bytes * 8 / 1e6, 2),
+                })
+        except Exception as e:
+            pass
+        
+        # Calcular resumen
+        total = len(interfaces)
+        up = sum(1 for i in interfaces if i['status'] == 'up')
+        down = sum(1 for i in interfaces if i['status'] == 'down')
+        admin_down = sum(1 for i in interfaces if i['status'] == 'admin_down')
+        
+        return {
+            'device_id': ident,
+            'device_name': item['name'],
+            'summary': f'{total} puertos totales · {up} activos (UP) · {down} inactivos (DOWN) · {admin_down} Admin Down',
+            'interfaces': interfaces
+        }
+
+    @app.post('/api/equipment/{ident}/discover-interfaces')
+    async def equipment_discover_interfaces(ident:str,request:Request):
+        u=require(request)
+        item=equipment.get_equipment(ident)
+        if not item:raise HTTPException(404,'Equipo no encontrado.')
+        module='wifi' if item['equipment_type']=='Access Point' else 'switches'
+        if not (can(u,module,'sync') or can(u,module,'edit')):
+            raise HTTPException(403,'Tu perfil no permite realizar esta acción.')
+        # Forzar regeneración de Telegraf para este equipo (re-scrape)
+        equipment.regenerate_telegraf()
+        # Esperar breve tiempo para que Telegraf recargue y scrapee
+        import asyncio
+        await asyncio.sleep(3)
+        # Reutilizar el endpoint GET para devolver interfaces actualizadas
+        return await equipment_interfaces(ident, request)
+
+    # ===== TOPOLOGÍA DE RED =====
+    @app.get('/api/topology')
+    async def topology_get(request: Request):
+        """Obtiene la topología de red completa (nodos y enlaces)."""
+        require(request)
+        facultad_zona = request.query_params.get('facultad_zona')
+        
+        # Obtener URLs de Prometheus desde settings
+        prometheus_urls = s.prometheus_urls
+        
+        try:
+            topology = await build_topology(equipment, prometheus_urls, facultad_zona)
+            correlation.set_links(topology.links)
+            return {
+                "nodes": [n.__dict__ for n in topology.nodes],
+                "links": [l.__dict__ for l in topology.links],
+                "stats": topology.stats
+            }
+        except Exception as e:
+            logger.exception("Error construyendo topología")
+            raise HTTPException(500, f"Error construyendo topología: {str(e)}")
+
+    @app.post('/api/topology/refresh')
+    async def topology_refresh(request: Request):
+        """Fuerza re-scrape de Telegraf y actualiza la vista de vecinos."""
+        u = require_perm(request, 'switches', 'sync')
+        
+        # Forzar regeneración de Telegraf para todos los equipos
+        equipment.regenerate_telegraf()
+        
+        # Esperar a que Telegraf recargue y haga el primer scrape
+        import asyncio
+        await asyncio.sleep(5)
+        
+        # Reconstruir topología
+        prometheus_urls = s.prometheus_urls
+        topology = await build_topology(equipment, s.prometheus_urls)
+        correlation.set_links(topology.links)
+        
+        audit(u['id'], 'Refresco de topología', f"Nodos: {len(topology.nodes)}, Enlaces: {len(topology.links)}")
+        
+        return {
+            "status": "ok",
+            "message": "Topología actualizada",
+            "stats": topology.stats
+        }
+
+    # ===== REPORTES DE DISPONIBILIDAD Y SLA =====
+    def report_query_params(request:Request):
+        period=request.query_params.get('period','7d')
+        faculty=request.query_params.get('faculty') or None
+        start=request.query_params.get('start') or None
+        end=request.query_params.get('end') or None
+        return period,faculty,start,end
+
+    @app.get('/api/reports/sla')
+    async def reports_sla(request:Request):
+        """Devuelve los datos del reporte ejecutivo para previsualizarlo en la web."""
+        require(request)
+        period,faculty,start,end=report_query_params(request)
+        try:
+            report=await build_report(equipment,s.prometheus_urls,period,faculty,start,end,client=app.state.http)
+        except ValueError as error:
+            raise HTTPException(400,str(error))
+        return report.to_dict()
+
+    @app.get('/api/reports/export')
+    async def reports_export(request:Request):
+        """Descarga el reporte ejecutivo en PDF o Excel."""
+        u=require(request)
+        period,faculty,start,end=report_query_params(request)
+        fmt=(request.query_params.get('format') or 'pdf').strip().lower()
+        if fmt not in ('pdf','xlsx'):
+            raise HTTPException(400,'Formato no válido. Usa pdf o xlsx.')
+        try:
+            report=await build_report(equipment,s.prometheus_urls,period,faculty,start,end,client=app.state.http)
+            content=build_pdf(report) if fmt=='pdf' else build_excel(report)
+        except ValueError as error:
+            raise HTTPException(400,str(error))
+        except Exception:
+            logging.exception('No se pudo generar el reporte de SLA.')
+            raise HTTPException(500,'No se pudo generar el reporte. Revisa la disponibilidad de Prometheus.')
+        extension='pdf' if fmt=='pdf' else 'xlsx'
+        media='application/pdf' if fmt=='pdf' else 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        stamp=datetime.datetime.now().strftime('%Y%m%d_%H%M')
+        filename=f'reporte_sla_{report.period}_{stamp}.{extension}'
+        audit(u['id'],'Reporte SLA generado',f"{extension.upper()} · {period} · {faculty or 'todas las facultades'}")
+        return Response(content=content,media_type=media,headers={
+            'Content-Disposition':f'attachment; filename="{filename}"',
+            'X-Report-Period':report.period,
+            'X-Report-Devices':str(report.total_devices),
+        })
 
     @app.get('/api/controllers')
     def controllers_list(request:Request):
@@ -810,6 +1327,47 @@ def create_app(settings:Settings|None=None,transport=None):
         with db() as con:con.execute('UPDATE preferences SET organization=?,subtitle=? WHERE id=1',(body.organization.strip(),body.subtitle.strip()))
         audit(u['id'],'Preferencias de presentación actualizadas');return body.model_dump()
 
+    @app.get('/api/config/keys-info')
+    def config_keys_info(request:Request):
+        require_perm(request,'config','view')
+        import os
+        from pathlib import Path
+        data_dir = Path(os.getenv('OTI_DATA_DIR', ROOT/'data/v2/app'))
+        info = {'equipment_key': None, 'notification_key': None, 'ca_cert': None}
+        # Check equipment.key
+        eq_key = data_dir / 'equipment.key'
+        if eq_key.exists():
+            info['equipment_key'] = 'present'
+        # Check notification.key
+        notif_key = data_dir / 'notification.key'
+        if notif_key.exists():
+            info['notification_key'] = 'present'
+        # Check CA cert
+        ca_cert = data_dir / 'pki' / 'ca.crt'
+        if ca_cert.exists():
+            import datetime
+            from cryptography import x509
+            from cryptography.hazmat.primitives import serialization
+            try:
+                cert_data = ca_cert.read_bytes()
+                cert = x509.load_pem_x509_certificate(cert_data)
+                info['ca_cert'] = cert.not_valid_after_utc.replace(tzinfo=None).isoformat() if hasattr(cert, 'not_valid_after_utc') else cert.not_valid_after.isoformat()
+            except Exception:
+                info['ca_cert'] = 'present'
+        return info
+
+    @app.get('/api/config/ca-cert')
+    def config_ca_cert(request:Request):
+        require_perm(request,'config','view')
+        import os
+        from pathlib import Path
+        from fastapi.responses import FileResponse
+        data_dir = Path(os.getenv('OTI_DATA_DIR', ROOT/'data/v2/app'))
+        ca_cert = data_dir / 'pki' / 'ca.crt'
+        if not ca_cert.exists():
+            raise HTTPException(404,'Certificado CA no encontrado. Ejecute init-ca primero.')
+        return FileResponse(ca_cert, media_type='application/x-x509-ca-cert', filename='oti-ca.crt')
+
     @app.get('/api/notifications/status')
     def notification_status(request:Request):
         require(request);return notifications.status()
@@ -880,11 +1438,49 @@ def create_app(settings:Settings|None=None,transport=None):
         audit(u['id'],'WhatsApp desvinculado')
         return state
 
+    @app.get('/api/maintenance-windows')
+    def maintenance_windows_list(request:Request):
+        require_perm(request,'config','view')
+        return {'windows':notifications.maintenance_windows()}
+
+    @app.post('/api/maintenance-windows',status_code=201)
+    def maintenance_window_create(body:MaintenanceWindowInput,request:Request):
+        u=require_perm(request,'config','edit')
+        window=notifications.create_maintenance_window(body,u['username'])
+        audit(u['id'],'Ventana de mantenimiento creada',f"{window['name']} · {window['start_at']} → {window['end_at']}")
+        return window
+
+    @app.delete('/api/maintenance-windows/{window_id}')
+    def maintenance_window_delete(window_id:str,request:Request):
+        u=require_perm(request,'config','edit')
+        if not re.fullmatch(r'[0-9a-f-]{36}',window_id):raise HTTPException(400,'Identificador inválido.')
+        if not notifications.delete_maintenance_window(window_id):raise HTTPException(404,'Ventana de mantenimiento no encontrada.')
+        audit(u['id'],'Ventana de mantenimiento eliminada',window_id)
+        return {'ok':True}
+
+    @app.get('/api/notifications/events')
+    async def notification_events_list(request:Request):
+        require(request)
+        await asyncio.to_thread(notifications.release_expired_suppressions)
+        return {'events':notifications.correlation_events(),'mode':'real'}
+
     @app.post('/api/notifications/events')
     def notification_events(body:GrafanaNotification,request:Request):
         expected='Bearer '+s.feed_token
         if not s.feed_token or not secrets.compare_digest(request.headers.get('authorization',''),expected):raise HTTPException(401,'Notificación no autorizada.')
         return notifications.receive(body)
+
+    @app.post('/api/traps/ingest')
+    async def traps_ingest(request:Request):
+        # Autenticación por token interno (OTI_TRAP_TOKEN)
+        expected='Bearer '+s.trap_token
+        if not s.trap_token or not secrets.compare_digest(request.headers.get('authorization',''),expected):
+            raise HTTPException(401,'Trap no autorizado: token inválido o faltante.')
+        stdin_text=await request.body()
+        result=await process_trap(stdin_text.decode('utf-8'), equipment, notifications, s.trap_token)
+        if not result.get('ok'):
+            raise HTTPException(400, result.get('error', 'Error procesando trap'))
+        return result
 
     def role_list_rows():
         with db() as con:

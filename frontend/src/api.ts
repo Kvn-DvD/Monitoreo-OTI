@@ -9,9 +9,28 @@ export type Faculty = {id:string;name:string;description:string;zones_count:numb
 export type Zone = {id:string;name:string;faculty_id:string;faculty_name:string;description:string;building:string;floor:string;equipment_count:number};
 let csrf = '';
 export function setCsrf(value:string){csrf=value;}
-export async function api<T=any>(path:string,method='GET',body?:unknown):Promise<T>{
-  const res=await fetch('/api'+path,{method,credentials:'same-origin',headers:{...(body?{'Content-Type':'application/json'}:{}),...(method!=='GET'?{'X-CSRF-Token':csrf}:{})},body:body?JSON.stringify(body):undefined});
-  if(!res.ok){let msg='No se pudo completar la solicitud.';try{const data=await res.json();msg=typeof data.detail==='string'?data.detail:'Revisa los datos ingresados.';}catch{}if(res.status===401 && path!=='/auth/login')window.dispatchEvent(new Event('oti-session-expired'));throw new Error(msg);}
+export async function api<T=any>(path:string,method='GET',body?:unknown,options?:{responseType?:'json'|'blob';headers?:Record<string,string>}):Promise<T>{
+  const isFormData = body instanceof FormData;
+  const headers:Record<string,string> = {
+    ...(isFormData ? {} : (body?{'Content-Type':'application/json'}:{})),
+    ...(method!=='GET'?{'X-CSRF-Token':csrf}:{}),
+    ...(options?.headers || {}),
+  };
+  const res=await fetch('/api'+path,{
+    method,
+    credentials:'same-origin',
+    headers,
+    body: isFormData ? body : (body?JSON.stringify(body):undefined),
+  });
+  if(!res.ok){
+    let msg='No se pudo completar la solicitud.';
+    try{const data=await res.json();msg=typeof data.detail==='string'?data.detail:'Revisa los datos ingresados.';}catch{}
+    if(res.status===401 && path!=='/auth/login')window.dispatchEvent(new Event('oti-session-expired'));
+    throw new Error(msg);
+  }
+  if(options?.responseType === 'blob'){
+    return res.blob() as Promise<T>;
+  }
   return res.json();
 }
 export const roleName:Record<string,string>={admin:'Administrador',operator:'Operador',viewer:'Consulta'};

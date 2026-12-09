@@ -1,33 +1,65 @@
-.runtime/
-.venv/
-data/
-logs/
-*.log
+# Entorno local y secretos (nunca commitear)
 .env
-.env.*
-!.env.example
-__pycache__/
-*.pyc
-node_modules/
-frontend/node_modules/
-frontend/dist/
-frontend/.vite/
-.pytest_cache/
-*.db
-*.db-wal
-*.db-shm
-*.sqlite
-*.sqlite-wal
-*.sqlite-shm
+.runtime/
+docker.env
+*.key
+
+# Bases de datos y datos locales generados
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
-*.local
-.Thumbs.db
-Thumbs.db
+data/
+logs/
+
+# Evidencias comprimidas
+evidencias/*.tar.gz
+
+# Scripts locales de trabajo
+fix_equipment.py
+
+# Secretos de Telegraf (generado en runtime, nunca commitear)
+.runtime/v2/telegraf.secrets.env
+
+# Claves de cifrado y bootstrap
+.runtime/v2/equipment.key
+.runtime/v2/bootstrap.json
+.runtime/v2/docker.env
+.runtime/v2/accesos-locales.txt
+
+# Backups
+.runtime/v2/backups/
+
+# Evidencias de validación
+evidencias/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
 .DS_Store
-deploy/ubuntu/.env
-evidencias/*.png
-evidencias/*.jpg
-evidencias/*.json
-!evidencias/README.md
+Thumbs.db
+
+# Logs
+*.log
+
+# Node
+node_modules/
+frontend/dist/

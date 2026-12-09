@@ -10,14 +10,15 @@ type Delivery={id:number;updated_at:number;kind:string;mode:string;subject:strin
 type WaState='CONNECTED'|'SCAN_QR'|'DISCONNECTED';
 type WaStatus={provider:string;configured:boolean;instance:string;state:WaState;phone:string|null;qr:string|null;detail:string|null};
 const eventOptions=[['cpu','CPU elevada'],['temperature','Temperatura alta'],['unreachable','Equipo sin respuesta o lecturas vencidas'],['collection','Problemas en la recolección de métricas']];
-const statusNames:Record<string,string>={sent:'Aceptado',partial:'Entrega parcial',failed:'No enviado',queued:'Pendiente',sending:'Enviando',skipped:'Omitido'};
+const eventLabels:Record<string,string>=Object.fromEntries(eventOptions);
+const statusNames:Record<string,string>={sent:'Aceptado',partial:'Entrega parcial',failed:'No enviado',queued:'Pendiente',sending:'Enviando',skipped:'Omitido',silenced:'Silenciada'};
 function formatPhone(phone?:string|null){
  if(!phone)return '';
  if(/^\+51\d{9}$/.test(phone))return `+51 ${phone.slice(3,6)} ${phone.slice(6,9)} ${phone.slice(9)}`;
  return phone;
 }
 
-export default function Notifications({canEdit=true}:{canEdit?:boolean}){
+export default function Notifications({canEdit=true,demoEnabled=true}:{canEdit?:boolean;demoEnabled?:boolean}){
  const [form,setForm]=useState<Config|null>(null),[saved,setSaved]=useState<Config|null>(null);
  const [password,setPassword]=useState(''),[clearPassword,setClearPassword]=useState(false);
  const [dirty,setDirty]=useState(false),[busy,setBusy]=useState(false),[testing,setTesting]=useState(false),[testingWhatsapp,setTestingWhatsapp]=useState(false);
@@ -116,14 +117,20 @@ export default function Notifications({canEdit=true}:{canEdit?:boolean}){
   <form onSubmit={save} className="notification-form">
    <label className="notification-check notification-enable"><input type="checkbox" checked={form.enabled} onChange={e=>change({enabled:e.target.checked})}/><span><strong>Activar avisos automáticos</strong><small>Las pruebas manuales siguen disponibles aunque pauses los avisos.</small></span></label>
    <fieldset><legend>Modo de entrega</legend><div className="notification-modes">
-    <label className={'notification-mode '+(form.mode==='local'?'selected':'')}><input type="radio" name="notification-mode" value="local" checked={form.mode==='local'} onChange={()=>change({mode:'local'})}/><span><strong>Buzón local de pruebas</strong><small>Los mensajes se leen en Demostración. No salen de este entorno.</small></span></label>
+    <label className={'notification-mode '+(form.mode==='local'?'selected':'')}><input type="radio" name="notification-mode" value="local" checked={form.mode==='local'} onChange={()=>change({mode:'local'})}/><span><strong>Buzón local de pruebas</strong><small>{demoEnabled?'Los mensajes se leen en Demostración. No salen de este entorno.':'Modo de prueba local: no envía correos reales ni simula equipos. Requiere el servicio de demostración activo para leer los mensajes.'}</small></span></label>
     <label className={'notification-mode '+(form.mode==='smtp'?'selected':'')}><input type="radio" name="notification-mode" value="smtp" checked={form.mode==='smtp'} onChange={()=>change({mode:'smtp'})}/><span><strong>Correos reales</strong><small>Entrega mediante el servicio SMTP autorizado por la OTI.</small></span></label>
    </div></fieldset>
-   {form.mode==='smtp'&&<div className="notification-notice"><AlertTriangle size={18}/><span>El panel continúa con datos simulados. Al guardar este modo, sus alertas también se enviarán a las direcciones activas.</span></div>}
+   {form.mode==='smtp'&&<div className="notification-notice"><AlertTriangle size={18}/><span>{demoEnabled?'El panel continúa con datos simulados. Al guardar este modo, sus alertas también se enviarán a las direcciones activas.':'Las alertas de la red se enviarán a las direcciones activas mediante el servicio SMTP autorizado por la OTI.'}</span></div>}
    <fieldset><legend>Destinatarios</legend><p className="notification-help">Puedes registrar hasta 30 direcciones. Solo recibirán avisos las que estén activas.</p>
     <div className="notification-recipients">{form.recipients.map((r,index)=><div className="notification-recipient" key={index}>
-     <label>Nombre o área<input value={r.name} maxLength={80} placeholder="Ej. Responsable de redes" onChange={e=>recipient(index,{name:e.target.value})}/></label>
-     <label>Correo electrónico<input type="email" value={r.email} maxLength={254} placeholder="Escribe la dirección" required onChange={e=>recipient(index,{email:e.target.value})}/></label>
+     <div className="recipient-contact">
+      <label>Correo / Teléfono<input type="email" value={r.email} maxLength={254} placeholder="correo@destino.com" required onChange={e=>recipient(index,{email:e.target.value})}/></label>
+      <label className="recipient-name">Nombre o área<input value={r.name} maxLength={80} placeholder="Ej. Responsable de redes" onChange={e=>recipient(index,{name:e.target.value})}/></label>
+     </div>
+     <div className="recipient-severity">
+      <span>Severidades</span>
+      <div className="recipient-chips">{form.events.map(id=><span key={id}>{eventLabels[id]||id}</span>)}</div>
+     </div>
      <label className="notification-check"><input type="checkbox" checked={r.active} onChange={e=>recipient(index,{active:e.target.checked})}/> Activo</label>
      <button className="icon-button" type="button" aria-label={'Retirar destinatario '+(r.email||String(index+1))} onClick={()=>change({recipients:form.recipients.filter((_,i)=>i!==index)})}><Trash2 size={17}/></button>
     </div>)}</div>
@@ -164,7 +171,7 @@ export default function Notifications({canEdit=true}:{canEdit?:boolean}){
    {dirty&&<p className="notification-help">Guarda los cambios antes de probar el envío.</p>}{testMessage&&<div className="notification-notice" role="status">{testMessage}</div>}
   </div>
   <div className="card-heading notification-history-heading"><div><h3>Últimos intentos de entrega</h3><p>“Aceptado” indica que el servidor recibió el mensaje; para correo real, confirma su llegada en el buzón de destino.</p></div><button type="button" className="icon-button" aria-label="Actualizar historial de correo" onClick={history}><RefreshCw size={16}/></button></div>
-  <div className="table-scroll"><table><thead><tr><th>Fecha y hora</th><th>Mensaje</th><th>Entrega</th><th>Resultado</th></tr></thead><tbody>{deliveries.slice(0,8).map(d=><tr key={d.id}><td>{new Date(d.updated_at*1000).toLocaleString('es-PE')}</td><td><strong>{d.subject}</strong><small className="notification-history-detail">{d.detail}</small></td><td>{d.mode==='local'?'Buzón local':d.mode==='whatsapp'?'WhatsApp':'SMTP'}</td><td><span className={'status '+(d.status==='sent'?'good':d.status==='failed'||d.status==='partial'?'bad':'warn')}>{statusNames[d.status]||d.status}</span></td></tr>)}</tbody></table>{!deliveries.length&&<p className="notification-empty">Aún no se han registrado entregas con esta versión.</p>}</div>
+  <div className="table-scroll"><table><thead><tr><th>Fecha y hora</th><th>Mensaje</th><th>Entrega</th><th>Resultado</th></tr></thead><tbody>{deliveries.slice(0,8).map(d=><tr key={d.id}><td>{new Date(d.updated_at*1000).toLocaleString('es-PE')}</td><td><strong>{d.subject}</strong><small className="notification-history-detail">{d.detail}</small></td><td>{d.mode==='local'?'Buzón local':d.mode==='whatsapp'?'WhatsApp':'SMTP'}</td><td><span className={'status '+(d.status==='sent'?'good':d.status==='failed'||d.status==='partial'?'bad':'warn')}>{statusNames[d.status]||d.status}</span>{d.status==='silenced'&&d.detail?<small className="notification-history-detail">{d.detail}</small>:null}</td></tr>)}</tbody></table>{!deliveries.length&&<p className="notification-empty">Aún no se han registrado entregas con esta versión.</p>}</div>
   {waOpen&&<div className="whatsapp-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)closeWhatsapp();}}>
    <div className="whatsapp-modal" role="dialog" aria-modal="true" aria-labelledby="whatsapp-modal-title">
     <div className="whatsapp-modal-head"><h3 id="whatsapp-modal-title"><QrCode size={19}/>{waPoll?'Escanea el código QR':'Vincular WhatsApp'}</h3><button type="button" className="icon-button" aria-label="Cerrar" disabled={waBusy} onClick={closeWhatsapp}><X size={18}/></button></div>

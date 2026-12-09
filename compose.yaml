@@ -23,14 +23,15 @@ services:
       OTI_DATA_DIR: /app/data/v2/app
       OTI_BOOTSTRAP_FILE: /app/data/v2/app/bootstrap.seed.json
       OTI_EPHEMERAL_BOOTSTRAP: "true"
-      OTI_PROMETHEUS_URL: http://prometheus:9090
+      OTI_PROMETHEUS_URLS: http://prometheus:9090${OTI_PROMETHEUS_REPLICA_URL:+,http://prometheus-replica:9090}
       OTI_GRAFANA_URL: http://grafana:3000/grafana
-      OTI_DEMO_URL: http://demo:8766
+      OTI_DEMO_URL: ${OTI_DEMO_URL:-http://demo:8766}
+      OTI_ENABLE_DEMO: "true"
       OTI_PUBLIC_ORIGIN: ${OTI_PUBLIC_ORIGIN:-http://127.0.0.1:8080}
       OTI_COOKIE_SECURE: ${OTI_COOKIE_SECURE:-false}
       OTI_DEPLOYMENT: docker
       TZ: ${OTI_TIMEZONE:-America/Lima}
-      OTI_FEED_TOKEN: ${OTI_FEED_TOKEN:?Ejecuta primero la preparación de v2}
+      OTI_FEED_TOKEN: ${OTI_FEED_TOKEN:-}
       OTI_PROBE_INTERVAL_SECONDS: ${OTI_PROBE_INTERVAL_SECONDS:-30}
       OTI_GNMI_DEFAULT_PORT: ${OTI_GNMI_DEFAULT_PORT:-57400}
       OTI_GNMI_SAMPLE_INTERVAL: ${OTI_GNMI_SAMPLE_INTERVAL:-10}
@@ -60,7 +61,6 @@ services:
       initialize: {condition: service_completed_successfully}
       prometheus: {condition: service_started}
       grafana: {condition: service_started}
-      demo: {condition: service_healthy}
       evolution-api: {condition: service_started}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/api/ready')"]
@@ -78,7 +78,7 @@ services:
     command: ["python","demo/simulador.py","--bind","0.0.0.0","--port","8766","--smtp-port","1026"]
     environment:
       OTI_DEMO_DATA: /app/data/v2/demo
-      OTI_FEED_TOKEN: ${OTI_FEED_TOKEN:?Ejecuta primero la preparación de v2}
+      OTI_FEED_TOKEN: ${OTI_FEED_TOKEN:-}
       TZ: ${OTI_TIMEZONE:-America/Lima}
     volumes: [demo-data:/app/data/v2/demo]
     networks: [oti-net]
@@ -89,30 +89,99 @@ services:
       retries: 12
     restart: unless-stopped
     logging: *bounded-logs
+    profiles: ["demo"]
   telegraf:
     image: telegraf:1.40.3
     # Mismo UID que la app: /var/lib/oti-app-data/telegraf.d es 0700 y solo su dueño puede leerlo.
     user: "10001:10001"
-    command: ["telegraf","--config","/etc/telegraf/telegraf.conf","--config-directory","/var/lib/oti-app-data/telegraf.d","--watch-config","poll","--watch-interval","10s"]
+    command: ["/bin/sh","-c","set -a; [ -f /var/lib/oti-app-data/telegraf.secrets.env ] && . /var/lib/oti-app-data/telegraf.secrets.env; set +a; exec telegraf --config /etc/telegraf/telegraf.conf --config-directory /var/lib/oti-app-data/telegraf.d --watch-config poll --watch-interval 10s"]
     environment:
       OTI_METRICS_LISTEN: :9273
+      OTI_TELEGRAF_SHARDS: ${OTI_TELEGRAF_SHARDS:-1}
+      OTI_TELEGRAF_SHARD_INDEX: ${OTI_TELEGRAF_SHARD_INDEX:-0}
     volumes:
       - ./config/v2/telegraf.conf:/etc/telegraf/telegraf.conf:ro
       - app-data:/var/lib/oti-app-data:ro
+      - pki-data:/etc/telegraf/pki:ro
     networks: [oti-net]
-    depends_on: {demo: {condition: service_healthy}}
-    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "telegraf", "--test", "--config", "/etc/telegraf/telegraf.conf"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    restart: always
     logging: *bounded-logs
+  telegraf-2:
+    image: telegraf:1.40.3
+    user: "10001:10001"
+    command: ["/bin/sh","-c","set -a; [ -f /var/lib/oti-app-data/telegraf.secrets.env ] && . /var/lib/oti-app-data/telegraf.secrets.env; set +a; exec telegraf --config /etc/telegraf/telegraf.conf --config-directory /var/lib/oti-app-data/telegraf.d --watch-config poll --watch-interval 10s"]
+    environment:
+      OTI_METRICS_LISTEN: :9274
+      OTI_TELEGRAF_SHARDS: ${OTI_TELEGRAF_SHARDS:-2}
+      OTI_TELEGRAF_SHARD_INDEX: ${OTI_TELEGRAF_SHARD_INDEX_2:-1}
+    volumes:
+      - ./config/v2/telegraf.conf:/etc/telegraf/telegraf.conf:ro
+      - app-data:/var/lib/oti-app-data:ro
+      - pki-data:/etc/telegraf/pki:ro
+    networks: [oti-net]
+    healthcheck:
+      test: ["CMD", "telegraf", "--test", "--config", "/etc/telegraf/telegraf.conf"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    restart: always
+    logging: *bounded-logs
+    profiles: ["ha"]
+    depends_on:
+      telegraf:
+        condition: service_healthy
   prometheus:
     image: prom/prometheus:v3.16.0
-    command: ["--config.file=/etc/prometheus/prometheus.yml","--storage.tsdb.path=/prometheus","--storage.tsdb.retention.time=${OTI_RETENTION:-7d}"]
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=${OTI_RETENTION:-30d}"
+      - "--storage.tsdb.wal-compression"
+      - "--web.enable-lifecycle"
+      - "--web.enable-admin-api"
     volumes:
       - ./config/v2/prometheus-docker.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
     networks: [oti-net]
     depends_on: [telegraf]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
     restart: unless-stopped
     logging: *bounded-logs
+  prometheus-replica:
+    image: prom/prometheus:v3.16.0
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["mkdir -p /prometheus-replica && exec prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus-replica --storage.tsdb.retention.time=${OTI_RETENTION:-30d} --storage.tsdb.wal-compression --storage.tsdb.no-lockfile --web.enable-lifecycle --web.enable-admin-api"]
+    tmpfs:
+      - /prometheus-replica:uid=65534,gid=65534,mode=770
+    security_opt:
+      - "seccomp=unconfined"
+    cap_add:
+      - SYS_ADMIN
+    volumes:
+      - ./config/v2/prometheus-docker.yml:/etc/prometheus/prometheus.yml:ro
+    networks: [oti-net]
+    depends_on: [telegraf]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+    logging: *bounded-logs
+    profiles: ["ha"]
   grafana:
     image: grafana/grafana:13.3.0
     environment:
@@ -129,8 +198,8 @@ services:
       GF_AUTH_PROXY_HEADER_NAME: X-WEBAUTH-USER
       GF_AUTH_PROXY_HEADER_PROPERTY: username
       GF_AUTH_PROXY_AUTO_SIGN_UP: "true"
-      GF_AUTH_PROXY_HEADERS: Role:X-WEBAUTH-ROLE
       GF_AUTH_PROXY_ENABLE_LOGIN_TOKEN: "false"
+      GF_AUTH_PROXY_HEADERS: Role:X-WEBAUTH-ROLE
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer
       GF_USERS_DEFAULT_THEME: light
@@ -140,14 +209,22 @@ services:
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
       GF_LIVE_MAX_CONNECTIONS: "0"
       GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 5s
-      GF_SMTP_ENABLED: "true"
-      GF_SMTP_HOST: demo:1026
-      GF_SMTP_FROM_ADDRESS: grafana-demo@example.test
-      GF_SMTP_FROM_NAME: OTI · DEMOSTRACIÓN LOCAL
-      GF_SMTP_STARTTLS_POLICY: NoStartTLS
+      GF_SMTP_ENABLED: ${OTI_GRAFANA_SMTP_ENABLED:-false}
+      GF_SMTP_HOST: ${OTI_SMTP_HOST:-}
+      GF_SMTP_PORT: ${OTI_SMTP_PORT:-587}
+      GF_SMTP_USER: ${OTI_SMTP_USER:-}
+      GF_SMTP_PASSWORD: ${OTI_SMTP_PASSWORD:-}
+      GF_SMTP_FROM_ADDRESS: ${OTI_SMTP_FROM:-grafana@example.test}
+      GF_SMTP_FROM_NAME: OTI Monitoreo
+      GF_SMTP_STARTTLS_POLICY: ${OTI_SMTP_SECURITY:-starttls}
       GF_UNIFIED_ALERTING_MIN_INTERVAL: 10s
+      GF_DATABASE_TYPE: sqlite3
+      GF_DATABASE_PATH: /var/lib/grafana/grafana.db
+      GF_DATABASE_WAL: "true"
+      GF_DATABASE_TIMEOUT: 30
+      GF_SESSION_PROVIDER: db
       OTI_NOTIFICATION_URL: http://app:8080/api/notifications/events
-      OTI_FEED_TOKEN: ${OTI_FEED_TOKEN:?Ejecuta primero la preparación de v2}
+      OTI_FEED_TOKEN: ${OTI_FEED_TOKEN:-}
       OTI_PROMETHEUS_URL: http://prometheus:9090
       OTI_DASHBOARDS_DIR: /var/lib/oti-dashboards
       TZ: ${OTI_TIMEZONE:-America/Lima}
@@ -156,9 +233,80 @@ services:
       - ./config/v2/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/v2:/var/lib/oti-dashboards:ro
     networks: [oti-net]
-    depends_on: [prometheus, demo]
+    depends_on: [prometheus]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
     restart: unless-stopped
     logging: *bounded-logs
+  grafana-replica:
+    image: grafana/grafana:13.3.0
+    environment:
+      GF_SERVER_ROOT_URL: ${OTI_PUBLIC_ORIGIN:-http://127.0.0.1:8080}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_SECURITY_ADMIN_USER: oti-provisioner
+      GF_SECURITY_ADMIN_PASSWORD: ${OTI_GRAFANA_PASSWORD:?Ejecuta primero la preparación de v2}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_AUTH_DISABLE_SIGNOUT_MENU: "true"
+      GF_AUTH_PROXY_ENABLED: "true"
+      GF_AUTH_PROXY_HEADER_NAME: X-WEBAUTH-USER
+      GF_AUTH_PROXY_HEADER_PROPERTY: username
+      GF_AUTH_PROXY_AUTO_SIGN_UP: "true"
+      GF_AUTH_PROXY_ENABLE_LOGIN_TOKEN: "false"
+      GF_AUTH_PROXY_HEADERS: Role:X-WEBAUTH-ROLE
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_AUTO_ASSIGN_ORG_ROLE: Viewer
+      GF_USERS_DEFAULT_THEME: light
+      GF_USERS_DEFAULT_LANGUAGE: es-ES
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_LIVE_MAX_CONNECTIONS: "0"
+      GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 5s
+      GF_SMTP_ENABLED: ${OTI_GRAFANA_SMTP_ENABLED:-false}
+      GF_SMTP_HOST: ${OTI_SMTP_HOST:-}
+      GF_SMTP_PORT: ${OTI_SMTP_PORT:-587}
+      GF_SMTP_USER: ${OTI_SMTP_USER:-}
+      GF_SMTP_PASSWORD: ${OTI_SMTP_PASSWORD:-}
+      GF_SMTP_FROM_ADDRESS: ${OTI_SMTP_FROM:-grafana@example.test}
+      GF_SMTP_FROM_NAME: OTI Monitoreo
+      GF_SMTP_STARTTLS_POLICY: ${OTI_SMTP_SECURITY:-starttls}
+      GF_UNIFIED_ALERTING_MIN_INTERVAL: 10s
+      GF_DATABASE_TYPE: ${GF_DATABASE_TYPE:-sqlite3}
+      GF_DATABASE_PATH: ${GF_DATABASE_PATH:-/var/lib/grafana/grafana.db}
+      GF_DATABASE_HOST: ${GF_DATABASE_HOST:-}
+      GF_DATABASE_NAME: ${GF_DATABASE_NAME:-grafana}
+      GF_DATABASE_USER: ${GF_DATABASE_USER:-grafana}
+      GF_DATABASE_PASSWORD: ${GF_DATABASE_PASSWORD:-}
+      GF_DATABASE_WAL: "true"
+      GF_DATABASE_TIMEOUT: 30
+      GF_SESSION_PROVIDER: db
+      OTI_NOTIFICATION_URL: http://app:8080/api/notifications/events
+      OTI_FEED_TOKEN: ${OTI_FEED_TOKEN:-}
+      OTI_PROMETHEUS_URL: http://prometheus:9090
+      OTI_DASHBOARDS_DIR: /var/lib/oti-dashboards
+      TZ: ${OTI_TIMEZONE:-America/Lima}
+    volumes:
+      - grafana-replica-data:/var/lib/grafana
+      - ./config/v2/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/v2:/var/lib/oti-dashboards:ro
+    networks: [oti-net]
+    depends_on: [prometheus]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+    logging: *bounded-logs
+    profiles: ["ha"]
   evolution-db:
     image: postgres:16-alpine
     environment:
@@ -202,6 +350,37 @@ services:
       evolution-db: {condition: service_healthy}
     restart: unless-stopped
     logging: *bounded-logs
+  snmptrapd:
+    image: alpine:latest
+    pull_policy: never
+    command: >
+      /bin/sh -c "
+      apk add --no-cache net-snmp net-snmp-tools python3 py3-urllib3 &&
+      mkdir -p /scripts &&
+      cp /config/traphandle.py /scripts/traphandle.py &&
+      chmod +x /scripts/traphandle.py &&
+      snmptrapd -f -Le -c /etc/snmp/snmptrapd.conf -Lf /var/log/snmptrapd.log
+      "
+    environment:
+      OTI_BACKEND_URL: http://app:8080
+      OTI_TRAP_TOKEN: ${OTI_TRAP_TOKEN:-}
+      OTI_TRAP_TIMEOUT: ${OTI_TRAP_TIMEOUT:-10}
+    volumes:
+      - ./config/snmp/traps.conf:/etc/snmp/snmptrapd.conf:ro
+      - ./scripts/traphandle.py:/config/traphandle.py:ro
+    networks: [oti-net]
+    ports:
+      - "${OTI_SNMP_TRAP_PORT:-162}:162/udp"
+    restart: unless-stopped
+    logging: *bounded-logs
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 128M
+        reservations:
+          cpus: '0.1'
+          memory: 32M
 networks:
   oti-net:
     driver: bridge
@@ -212,5 +391,7 @@ volumes:
   demo-data:
   prometheus-data:
   grafana-data:
+  grafana-replica-data:
   evolution-db-data:
   evolution-instances:
+  pki-data:

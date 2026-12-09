@@ -6,8 +6,8 @@ ROOT=Path(__file__).resolve().parents[1]
 def save(rel,value):
     p=ROOT/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding='utf-8')
 def build():
-    sel='mode="real",faculty=~"$facultad"'
-    chosen='mode="real",device_id=~"$equipo"'
+    sel='faculty=~"$facultad"'
+    chosen='device_id=~"$equipo"'
     specs=[
         (2,'CPU de switches',f'oti_device_cpu_percent{{{sel},role!="AP"}}','percent'),
         (3,'Temperatura de switches',f'oti_device_temperature_celsius{{{sel}}}','celsius'),
@@ -50,7 +50,7 @@ def build():
             for entry in rule.get('data',[]):
                 model=entry.get('model',{})
                 if 'expr' in model:
-                    model['expr']=model['expr'].replace('mode="demo"','mode="real"').replace('oti-telegraf-demo','oti-telegraf')
+                    model['expr']=model['expr'].replace('mode="demo",','').replace(',mode="demo"','').replace('mode="demo"','').replace('oti-telegraf-demo','oti-telegraf')
             for key in ('summary','description'):
                 if key in rule.get('annotations',{}):
                     rule['annotations'][key]=rule['annotations'][key].replace(' · DEMOSTRACIÓN','').replace('Mensaje de prueba generado por métricas simuladas. No representa una incidencia real de la universidad.','Revisa las lecturas recientes del equipo y confirma el estado por un segundo canal.')

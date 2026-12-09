@@ -118,12 +118,21 @@ def test_snmp_inventory_accepts_vendor_oids_and_renders_metrics(portal):
     )
     created = client.post("/api/equipment", json=payload)
     assert created.status_code == 201, created.text
+    device_id = created.json()["id"]
     config = (settings.data_dir / "telegraf.d" / "equipment.conf").read_text(encoding="utf-8")
     assert 'name = "cpu_percent"' in config
     assert 'oid = "1.3.6.1.4.1.9.2.1.57.0"' in config
     assert 'name = "temperature_celsius"' in config
     assert 'name = "interface"' in config
-    assert "snmp-secret" in config
+    # Verificar que usa referencia a variable de entorno, no secreto en texto plano
+    env_var = f"${{OTI_DEV_{device_id.replace('-', '_')}_COMM}}"
+    assert env_var in config, f"Esperaba referencia {env_var} en config"
+    assert "snmp-secret" not in config, "No debe haber secretos en texto plano en equipment.conf"
+    # Verificar archivo de secretos (dentro de data_dir)
+    secrets_file = settings.data_dir / "telegraf.secrets.env"
+    assert secrets_file.exists(), "Debe existir archivo de secretos telegraf.secrets.env"
+    secrets_content = secrets_file.read_text(encoding="utf-8")
+    assert f'OTI_DEV_{device_id.replace("-", "_")}_COMM="snmp-secret"' in secrets_content
 
 
 def test_snmp_oids_reject_non_numeric_values(portal):
@@ -214,6 +223,16 @@ def test_gnmi_is_default_and_generates_telegraf_subscriptions(portal):
     assert 'path = "/components/component/cpu/utilization/state"' in config
     assert 'origin = "Cisco-IOS-XE-wireless-client-oper"' in config
     assert 'path = "/client-oper-data/common-oper-data"' in config
+    # Verificar que usa referencia a variable de entorno para password gNMI
+    device_id = item["id"]
+    env_var = f"${{OTI_DEV_{device_id.replace('-', '_')}_PASS}}"
+    assert env_var in config, f"Esperaba referencia {env_var} en config gNMI"
+    assert "gnmi-secret-password" not in config, "No debe haber secretos en texto plano en equipment.conf"
+    # Verificar archivo de secretos (dentro de data_dir)
+    secrets_file = settings.data_dir / "telegraf.secrets.env"
+    assert secrets_file.exists(), "Debe existir archivo de secretos telegraf.secrets.env"
+    secrets_content = secrets_file.read_text(encoding="utf-8")
+    assert f'OTI_DEV_{device_id.replace("-", "_")}_PASS="gnmi-secret-password"' in secrets_content
 
 
 def test_gnmi_rejects_invalid_subscription_paths(portal):

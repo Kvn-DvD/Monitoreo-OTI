@@ -22,6 +22,7 @@ COPY backend ./backend
 COPY inventory ./inventory
 COPY demo ./demo
 COPY scripts/initialize_container.py ./scripts/initialize_container.py
+COPY scripts/pki.py ./scripts/pki.py
 COPY --from=frontend /build/dist ./frontend/dist
 RUN mkdir -p /app/data/v2/app /app/data/v2/demo && chown -R oti:oti /app/data
 USER oti

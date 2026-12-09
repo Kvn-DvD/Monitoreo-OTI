@@ -89,7 +89,7 @@
             "uid": "oti-prometheus"
           },
           "editorMode": "code",
-          "expr": "oti_device_cpu_percent{mode=\"real\",faculty=~\"$facultad\",role!=\"AP\"}",
+          "expr": "oti_device_cpu_percent{faculty=~\"$facultad\",role!=\"AP\"}",
           "refId": "A",
           "instant": false,
           "range": true,
@@ -173,7 +173,7 @@
             "uid": "oti-prometheus"
           },
           "editorMode": "code",
-          "expr": "oti_device_temperature_celsius{mode=\"real\",faculty=~\"$facultad\"}",
+          "expr": "oti_device_temperature_celsius{faculty=~\"$facultad\"}",
           "refId": "A",
           "instant": false,
           "range": true,
@@ -257,7 +257,7 @@
             "uid": "oti-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rate(oti_interface_rx_bytes_total{mode=\"real\",device_id=~\"$equipo\"}[1m])) * 8",
+          "expr": "sum(rate(oti_interface_rx_bytes_total{device_id=~\"$equipo\"}[1m])) * 8",
           "refId": "A",
           "instant": false,
           "range": true,
@@ -270,7 +270,7 @@
             "uid": "oti-prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rate(oti_interface_tx_bytes_total{mode=\"real\",device_id=~\"$equipo\"}[1m])) * 8",
+          "expr": "sum(rate(oti_interface_tx_bytes_total{device_id=~\"$equipo\"}[1m])) * 8",
           "refId": "B",
           "instant": false,
           "range": true,
@@ -355,7 +355,7 @@
             "uid": "oti-prometheus"
           },
           "editorMode": "code",
-          "expr": "oti_device_cpu_percent{mode=\"real\",device_id=~\"$equipo\"}",
+          "expr": "oti_device_cpu_percent{device_id=~\"$equipo\"}",
           "refId": "A",
           "instant": false,
           "range": true,
@@ -440,7 +440,7 @@
             "uid": "oti-prometheus"
           },
           "editorMode": "code",
-          "expr": "oti_device_temperature_celsius{mode=\"real\",device_id=~\"$equipo\"}",
+          "expr": "oti_device_temperature_celsius{device_id=~\"$equipo\"}",
           "refId": "A",
           "instant": false,
           "range": true,
@@ -525,7 +525,7 @@
             "uid": "oti-prometheus"
           },
           "editorMode": "code",
-          "expr": "oti_interface_oper_status{mode=\"real\",device_id=~\"$equipo\"}",
+          "expr": "oti_interface_oper_status{device_id=~\"$equipo\"}",
           "refId": "A",
           "instant": false,
           "range": true,
