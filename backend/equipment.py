@@ -1171,23 +1171,22 @@ class EquipmentStore:
         por el contenedor telegraf que lo monta en /var/lib/oti-app-data.
         """
         secrets_path = self.data_dir / "telegraf.secrets.env"
-        fd = os.open(secrets_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        # Escritura atómica: Telegraf vigila este archivo y nunca debe leerlo a medias.
+        fd, temporary = tempfile.mkstemp(prefix="telegraf-secrets-", suffix=".env", dir=secrets_path.parent)
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
                 for key, value in sorted(secrets_map.items()):
                     # Escape para .env: comillas dobles y backslashes
                     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
                     stream.write(f'{key}="{escaped}"\n')
+                stream.flush()
+                os.fsync(stream.fileno())
+            if os.name != "nt":
+                os.chmod(temporary, 0o600)
+            os.replace(temporary, secrets_path)
         finally:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-        if os.name != "nt":
-            try:
-                secrets_path.chmod(0o600)
-            except OSError:
-                pass
+            if os.path.exists(temporary):
+                os.unlink(temporary)
 
     def _public_check(self, row) -> dict:
         item = dict(row)

@@ -85,13 +85,15 @@ services:
   telegraf:
     image: telegraf:1.40.3
     user: "10001:10001"
-    command: ["/bin/sh","-c","set -a; [ -f /var/lib/oti-app-data/telegraf.secrets.env ] && . /var/lib/oti-app-data/telegraf.secrets.env; set +a; exec telegraf --config /etc/telegraf/telegraf.conf --config-directory /var/lib/oti-app-data/telegraf.d --watch-config poll --watch-interval 10s"]
+    # Reinicia Telegraf cuando la app cambia telegraf.secrets.env (credenciales SNMP).
+    command: ["/bin/sh", "/etc/telegraf/oti-entrypoint.sh"]
     environment:
       OTI_METRICS_LISTEN: :9273
       OTI_TELEGRAF_SHARDS: ${OTI_TELEGRAF_SHARDS:-1}
       OTI_TELEGRAF_SHARD_INDEX: ${OTI_TELEGRAF_SHARD_INDEX:-0}
     volumes:
       - ./config/v2/telegraf.conf:/etc/telegraf/telegraf.conf:ro
+      - ./docker/telegraf/entrypoint.sh:/etc/telegraf/oti-entrypoint.sh:ro
       - app-data:/var/lib/oti-app-data:ro
       - pki-data:/etc/telegraf/pki:ro
     networks: [oti-net]
@@ -114,13 +116,15 @@ services:
   telegraf-2:
     image: telegraf:1.40.3
     user: "10001:10001"
-    command: ["/bin/sh","-c","set -a; [ -f /var/lib/oti-app-data/telegraf.secrets.env ] && . /var/lib/oti-app-data/telegraf.secrets.env; set +a; exec telegraf --config /etc/telegraf/telegraf.conf --config-directory /var/lib/oti-app-data/telegraf.d --watch-config poll --watch-interval 10s"]
+    # Reinicia Telegraf cuando la app cambia telegraf.secrets.env (credenciales SNMP).
+    command: ["/bin/sh", "/etc/telegraf/oti-entrypoint.sh"]
     environment:
       OTI_METRICS_LISTEN: :9274
       OTI_TELEGRAF_SHARDS: ${OTI_TELEGRAF_SHARDS:-2}
       OTI_TELEGRAF_SHARD_INDEX: ${OTI_TELEGRAF_SHARD_INDEX_2:-1}
     volumes:
       - ./config/v2/telegraf.conf:/etc/telegraf/telegraf.conf:ro
+      - ./docker/telegraf/entrypoint.sh:/etc/telegraf/oti-entrypoint.sh:ro
       - app-data:/var/lib/oti-app-data:ro
       - pki-data:/etc/telegraf/pki:ro
     networks: [oti-net]

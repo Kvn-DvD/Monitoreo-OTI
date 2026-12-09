@@ -49,27 +49,6 @@ def prometheus_container():
     return names[0]
 
 
-def service_containers(service):
-    result = docker('ps', '--filter', 'label=com.docker.compose.service=' + service, '--format', '{{.Names}}')
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
-
-
-def reload_telegraf():
-    """Reinicia Telegraf para que lea telegraf.d y telegraf.secrets.env de nuevo.
-
-    Telegraf lee el archivo de secretos solo al arrancar, y el community de un
-    equipo nuevo se escribe después. El reinicio aplica la configuración nueva.
-    """
-    names = service_containers('telegraf')
-    if not names:
-        raise RuntimeError('No se encontró el contenedor de Telegraf.')
-    for name in names:
-        result = docker('restart', name)
-        if result.returncode:
-            raise RuntimeError('No se pudo reiniciar Telegraf: ' + (result.stderr or result.stdout).strip())
-        log('Telegraf reiniciado (' + name + ') para recargar telegraf.d y los secretos')
-
-
 def prom_query(container, expression):
     url = 'http://127.0.0.1:9090/api/v1/query?query=' + quote(expression, safe='')
     result = docker('exec', container, 'wget', '-qO-', url)
@@ -167,7 +146,7 @@ def main():
         device_id = created.json()['id']
         summary['device_id'] = device_id
         log('Equipo registrado con perfil SNMP real: ' + device_id)
-        reload_telegraf()
+        # Sin reinicio manual: el vigilante de Telegraf recarga telegraf.secrets.env solo.
 
         prometheus = prometheus_container()
         selector = '{device_id="' + device_id + '"}'

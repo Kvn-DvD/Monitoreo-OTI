@@ -1,11 +1,20 @@
 import json
+import os
+import shutil
 import sqlite3
+import subprocess
+import time
+from pathlib import Path
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import Settings, create_app
+
+ROOT = Path(__file__).resolve().parents[2]
+TELEGRAF_ENTRYPOINT = ROOT / "docker" / "telegraf" / "entrypoint.sh"
+SH = shutil.which("sh")
 
 PASSWORD = "Inventario-redes-2026!"
 
@@ -135,6 +144,88 @@ def test_snmp_inventory_accepts_vendor_oids_and_renders_metrics(portal):
     assert secrets_file.exists(), "Debe existir archivo de secretos telegraf.secrets.env"
     secrets_content = secrets_file.read_text(encoding="utf-8")
     assert f'OTI_DEV_{device_id.replace("-", "_")}_COMM="snmp-secret"' in secrets_content
+
+
+def _wait_until(condition, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def test_snmp_credential_change_rewrites_telegraf_secrets(portal):
+    """Registrar o editar un equipo reescribe telegraf.secrets.env (dispara la recarga)."""
+    client, settings = portal
+    login(client)
+    payload = equipment_payload(
+        protocol="SNMPv2c", monitoring_port=161, username="", password="",
+        community="comunidad-uno",
+    )
+    created = client.post("/api/equipment", json=payload)
+    assert created.status_code == 201, created.text
+    device_id = created.json()["id"]
+    env_name = "OTI_DEV_" + device_id.replace("-", "_") + "_COMM"
+    secrets_file = settings.data_dir / "telegraf.secrets.env"
+    first = secrets_file.read_text(encoding="utf-8")
+    assert f'{env_name}="comunidad-uno"' in first
+
+    response = client.put("/api/equipment/" + device_id, json=dict(payload, community="comunidad-dos"))
+    assert response.status_code == 200, response.text
+    second = secrets_file.read_text(encoding="utf-8")
+    assert f'{env_name}="comunidad-dos"' in second
+    assert "comunidad-uno" not in second
+    config = (settings.data_dir / "telegraf.d" / "equipment.conf").read_text(encoding="utf-8")
+    assert "comunidad-dos" not in config, "Las credenciales no van en texto plano a equipment.conf"
+
+
+@pytest.mark.parametrize("name", ["compose.yaml", "compose.prod.yaml"])
+def test_compose_telegraf_watches_secrets_file(name):
+    """Telegraf corre con el vigilante que recarga los secretos, en dev y en prod."""
+    text = (ROOT / name).read_text(encoding="utf-8")
+    assert text.count('"/etc/telegraf/oti-entrypoint.sh"') == 2, "telegraf y telegraf-2 deben usar el vigilante"
+    assert text.count("./docker/telegraf/entrypoint.sh:/etc/telegraf/oti-entrypoint.sh:ro") == 2
+    assert ". /var/lib/oti-app-data/telegraf.secrets.env" not in text, "El arranque directo no recarga los secretos"
+
+
+@pytest.mark.skipif(SH is None, reason="sh no disponible para probar el vigilante")
+def test_telegraf_watcher_restarts_with_new_credentials(tmp_path):
+    """El vigilante arranca Telegraf con el secreto actual y lo reinicia al cambiar el archivo."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "telegraf"
+    fake.write_text(
+        "#!/bin/sh\nprintf '%s\\n' \"${OTI_DEV_PRUEBA_COMM:-sin-community}\" >> \"$FAKE_LOG\"\nexec sleep 30\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+
+    secrets_file = tmp_path / "telegraf.secrets.env"
+    secrets_file.write_text('OTI_DEV_PRUEBA_COMM="primera"\n', encoding="utf-8")
+    log = tmp_path / "arranques.log"
+    env = {
+        **os.environ,
+        "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+        "OTI_TELEGRAF_SECRETS": str(secrets_file),
+        "OTI_TELEGRAF_CONFIG_DIR": str(tmp_path / "telegraf.d"),
+        "OTI_TELEGRAF_MAIN_CONFIG": str(tmp_path / "telegraf.conf"),
+        "OTI_TELEGRAF_POLL_INTERVAL": "1",
+        "FAKE_LOG": str(log),
+    }
+    process = subprocess.Popen([SH, str(TELEGRAF_ENTRYPOINT)], env=env,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert _wait_until(lambda: log.exists() and "primera" in log.read_text(encoding="utf-8"))
+        secrets_file.write_text('OTI_DEV_PRUEBA_COMM="segunda"\n', encoding="utf-8")
+        assert _wait_until(lambda: "segunda" in log.read_text(encoding="utf-8"))
+        assert "primera" in log.read_text(encoding="utf-8"), "El primer arranque quedó registrado"
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
 
 
 def test_snmp_oids_reject_non_numeric_values(portal):
