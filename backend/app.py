@@ -19,7 +19,7 @@ from starlette.background import BackgroundTask
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from backend.notifications import NotificationService,NotificationSettings,NotificationError,TestMail,TestWhatsApp,GrafanaNotification,MaintenanceWindowInput
 from backend.whatsapp import EvolutionClient,WhatsAppError
-from backend.equipment import EquipmentStore,EquipmentInput,ControllerInput,FacultyInput,ZoneInput
+from backend.equipment import EquipmentStore,EquipmentInput,ControllerInput,FacultyInput,ZoneInput,SyntheticCheckInput
 from backend.topology import build_topology, TopologyData
 from backend.reports import build_report, build_excel, build_pdf
 from backend.traps import process_trap
@@ -1456,6 +1456,77 @@ def create_app(settings:Settings|None=None,transport=None):
         if not re.fullmatch(r'[0-9a-f-]{36}',window_id):raise HTTPException(400,'Identificador inválido.')
         if not notifications.delete_maintenance_window(window_id):raise HTTPException(404,'Ventana de mantenimiento no encontrada.')
         audit(u['id'],'Ventana de mantenimiento eliminada',window_id)
+        return {'ok':True}
+
+    async def synthetic_sample(expr):
+        """Consulta una métrica sintética sin romper la vista si Prometheus falla."""
+        try:
+            rows=await prom(expr)
+        except HTTPException:
+            return None
+        return float(rows[0]['value'][1]) if rows else None
+
+    @app.get('/api/synthetic-checks')
+    async def synthetic_checks_list(request:Request):
+        require_perm(request,'config','view')
+        items=equipment.list_synthetic_checks()
+        probes=[]
+        for item in items:
+            if item['check_type']=='http':
+                code_metric,time_metric='http_response_result_code','http_response_response_time'
+            else:
+                code_metric,time_metric='dns_query_rcode_value','dns_query_query_time_ms'
+            selector='check_id='+json.dumps(item['id'])
+            probes.append(asyncio.gather(
+                synthetic_sample(f'{code_metric}{{{selector}}}'),
+                synthetic_sample(f'{time_metric}{{{selector}}}'),
+            ))
+        samples=await asyncio.gather(*probes) if probes else []
+        output=[];latencies=[];online=0;slow=0;down=0
+        for item,(code,latency) in zip(items,samples):
+            if item['check_type']=='http':
+                latency_ms=round(latency*1000,1) if latency is not None else None
+                expected=item['expected_status'] or 200
+                if code is None:state='sin_datos'
+                elif int(code)==int(expected):state='lento' if (latency_ms or 0)>1500 else 'online'
+                else:state='caido'
+            else:
+                latency_ms=round(latency,1) if latency is not None else None
+                if code is None:state='sin_datos'
+                elif int(code)==0:state='lento' if (latency_ms or 0)>500 else 'online'
+                else:state='caido'
+            if state=='online':online+=1
+            elif state=='lento':slow+=1
+            elif state=='caido':down+=1
+            if latency_ms is not None:latencies.append(latency_ms)
+            output.append({**item,'state':state,'result_code':int(code) if code is not None else None,'latency_ms':latency_ms})
+        summary={
+            'total':len(output),
+            'enabled':sum(1 for item in output if item['enabled']),
+            'online':online,
+            'slow':slow,
+            'down':down,
+            'avg_latency_ms':round(sum(latencies)/len(latencies),1) if latencies else None,
+        }
+        return {'checks':output,'summary':summary}
+
+    @app.post('/api/synthetic-checks',status_code=201)
+    def synthetic_check_create(body:SyntheticCheckInput,request:Request):
+        u=require_perm(request,'config','edit')
+        try:
+            item=equipment.save_synthetic_check(body)
+        except ValueError as error:
+            raise HTTPException(400,str(error))
+        audit(u['id'],'Check sintético creado',f"{item['check_type'].upper()} · {item['name']} · {item['target']}")
+        return item
+
+    @app.delete('/api/synthetic-checks/{check_id}')
+    def synthetic_check_delete(check_id:str,request:Request):
+        u=require_perm(request,'config','edit')
+        item=equipment.get_synthetic_check(check_id)
+        if not item:raise HTTPException(404,'Check sintético no encontrado.')
+        equipment.delete_synthetic_check(check_id)
+        audit(u['id'],'Check sintético eliminado',f"{item['name']} · {item['target']}")
         return {'ok':True}
 
     @app.get('/api/notifications/events')

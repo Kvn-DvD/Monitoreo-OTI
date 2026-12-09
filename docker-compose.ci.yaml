@@ -1,0 +1,20 @@
+# Override aislado para la prueba de integración (A20).
+# Se combina con compose.prod.yaml: docker compose -f compose.prod.yaml -f docker-compose.ci.yaml up -d --build
+services:
+  virtual-switch-01:
+    build:
+      context: ./tests/integration/virtual-switch
+      dockerfile: Dockerfile
+    image: oti-virtual-switch:ci
+    container_name: virtual-switch-01
+    networks: [oti-net]
+    restart: "no"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.settimeout(2);s.connect(('127.0.0.1',161))\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}

@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import tempfile
 import time
@@ -223,6 +224,54 @@ class ZoneInput(BaseModel):
         return value
 
 
+class SyntheticCheckInput(BaseModel):
+    """Servicio web o DNS que Telegraf comprueba de forma sintética (A16)."""
+    name: str = Field(min_length=2, max_length=120)
+    check_type: Literal["http", "dns"] = "http"
+    target: str = Field(min_length=3, max_length=500)
+    expected_status: int | None = Field(default=200, ge=100, le=599)
+    timeout_sec: int = Field(default=5, ge=1, le=60)
+    faculty_zona: str = Field(default="", max_length=120)
+    enabled: bool = True
+    dns_server: str = Field(default="", max_length=120)
+
+    @field_validator("name", "faculty_zona")
+    @classmethod
+    def clean_text(cls, value: str) -> str:
+        value = value.strip()
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError("No se permiten caracteres de control.")
+        return value
+
+    @field_validator("target")
+    @classmethod
+    def valid_target(cls, value: str) -> str:
+        value = value.strip()
+        if not value or any(ord(char) < 32 or ord(char) == 127 or char.isspace() for char in value):
+            raise ValueError("Indica un destino sin espacios.")
+        return value
+
+    @field_validator("dns_server")
+    @classmethod
+    def valid_dns_server(cls, value: str) -> str:
+        value = value.strip()
+        if value and (any(ord(char) < 32 or ord(char) == 127 or char.isspace() for char in value)):
+            raise ValueError("Indica un servidor DNS válido.")
+        return value
+
+    @model_validator(mode="after")
+    def validate_target_shape(self):
+        if self.check_type == "http":
+            if not self.target.lower().startswith(("http://", "https://")):
+                raise ValueError("Un check HTTP necesita una URL que empiece por http:// o https://.")
+        else:
+            if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?", self.target):
+                raise ValueError("Un check DNS necesita un dominio válido, por ejemplo unsm.edu.pe.")
+            if self.dns_server and not re.fullmatch(r"[A-Za-z0-9.:-]+", self.dns_server):
+                raise ValueError("El servidor DNS debe ser una IP o un nombre sin espacios.")
+        return self
+
+
 class Faculty(BaseModel):
     id: str
     name: str
@@ -300,6 +349,12 @@ class EquipmentStore:
         with self.db() as con:
             con.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS synthetic_checks(
+                  id TEXT PRIMARY KEY, name TEXT NOT NULL, check_type TEXT NOT NULL,
+                  target TEXT NOT NULL, expected_status INTEGER, timeout_sec INTEGER NOT NULL DEFAULT 5,
+                  faculty_zona TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1,
+                  dns_server TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, updated_at REAL NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS equipment(
                   id TEXT PRIMARY KEY, name TEXT NOT NULL, equipment_type TEXT NOT NULL,
                   role TEXT NOT NULL, vendor TEXT NOT NULL, model TEXT NOT NULL,
@@ -1134,6 +1189,109 @@ class EquipmentStore:
             except OSError:
                 pass
 
+    def _public_check(self, row) -> dict:
+        item = dict(row)
+        item["enabled"] = bool(item.get("enabled"))
+        item["expected_status"] = item.get("expected_status")
+        return item
+
+    def list_synthetic_checks(self) -> list[dict]:
+        self._ensure_initialized()
+        with self.db() as con:
+            rows = con.execute("SELECT * FROM synthetic_checks ORDER BY name").fetchall()
+        return [self._public_check(row) for row in rows]
+
+    def get_synthetic_check(self, ident: str) -> dict | None:
+        self._ensure_initialized()
+        with self.db() as con:
+            row = con.execute("SELECT * FROM synthetic_checks WHERE id=?", (ident,)).fetchone()
+        return self._public_check(row) if row else None
+
+    def save_synthetic_check(self, body: SyntheticCheckInput, ident: str | None = None) -> dict | None:
+        self._ensure_initialized()
+        now = time.time()
+        with self.db() as con:
+            if ident:
+                changed = con.execute(
+                    """UPDATE synthetic_checks SET name=?,check_type=?,target=?,expected_status=?,
+                    timeout_sec=?,faculty_zona=?,enabled=?,dns_server=?,updated_at=? WHERE id=?""",
+                    (body.name, body.check_type, body.target, body.expected_status, body.timeout_sec,
+                     body.faculty_zona, int(body.enabled), body.dns_server, now, ident),
+                ).rowcount
+                if not changed:
+                    return None
+                check_id = ident
+            else:
+                check_id = str(uuid4())
+                con.execute(
+                    """INSERT INTO synthetic_checks(id,name,check_type,target,expected_status,timeout_sec,
+                    faculty_zona,enabled,dns_server,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (check_id, body.name, body.check_type, body.target, body.expected_status,
+                     body.timeout_sec, body.faculty_zona, int(body.enabled), body.dns_server, now, now),
+                )
+            row = con.execute("SELECT * FROM synthetic_checks WHERE id=?", (check_id,)).fetchone()
+        self.regenerate_telegraf()
+        return self._public_check(row)
+
+    def delete_synthetic_check(self, ident: str) -> bool:
+        self._ensure_initialized()
+        with self.db() as con:
+            deleted = con.execute("DELETE FROM synthetic_checks WHERE id=?", (ident,)).rowcount > 0
+        if deleted:
+            self.regenerate_telegraf()
+        return deleted
+
+    def _write_synthetic_conf(self) -> None:
+        """Escribe synthetic.conf (HTTP/DNS) junto a equipment.conf (A16)."""
+        target = self.data_dir / "telegraf.d" / "synthetic.conf"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        blocks: list[str] = []
+        for item in self.list_synthetic_checks():
+            if not item["enabled"]:
+                continue
+            tags = {
+                "job": "oti-telegraf",
+                "check_id": item["id"],
+                "check_name": item["name"],
+            }
+            if item.get("faculty_zona"):
+                tags["faculty_zona"] = item["faculty_zona"]
+            timeout = f"{item['timeout_sec']}s"
+            if item["check_type"] == "http":
+                lines = [
+                    "[[inputs.http_response]]",
+                    f"  urls = [{self._toml(item['target'])}]",
+                    '  method = "GET"',
+                    f"  response_timeout = {self._toml(timeout)}",
+                    "  follow_redirects = true",
+                    "  [inputs.http_response.tags]",
+                ]
+            else:
+                server = item.get("dns_server") or "1.1.1.1"
+                lines = [
+                    "[[inputs.dns_query]]",
+                    f"  servers = [{self._toml(server)}]",
+                    f"  domains = [{self._toml(item['target'])}]",
+                    '  record_type = "A"',
+                    f"  timeout = {self._toml(timeout)}",
+                    "  [inputs.dns_query.tags]",
+                ]
+            lines.extend(f"    {key} = {self._toml(str(value))}" for key, value in tags.items())
+            blocks.append("\n".join(lines))
+        content = "\n\n".join(blocks) + ("\n" if blocks else "")
+        fd, temporary = tempfile.mkstemp(prefix="synthetic-", suffix=".conf", dir=target.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if os.name != "nt":
+                os.chmod(temporary, 0o600)
+            os.replace(temporary, target)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+
     def regenerate_telegraf(self):
         """Regenera configuración de Telegraf con soporte opcional de sharding.
         
@@ -1293,7 +1451,6 @@ class EquipmentStore:
                     "",
                     "  [[inputs.snmp.table]]",
                     '    name = "oti_lldp_neighbor"',
-                    "    inherit_tags = true",
                     "    [[inputs.snmp.table.field]]",
                     '      name = "lldp_rem_index"',
                     '      oid = "1.0.8802.1.1.2.1.4.1.1.1"',
@@ -1335,7 +1492,6 @@ class EquipmentStore:
                     "",
                     "  [[inputs.snmp.table]]",
                     '    name = "oti_lldp_mgmt_addr"',
-                    "    inherit_tags = true",
                     "    [[inputs.snmp.table.field]]",
                     '      name = "lldp_rem_mgmt_addr_type"',
                     '      oid = "1.0.8802.1.1.2.1.4.2.1.2"',
@@ -1358,7 +1514,6 @@ class EquipmentStore:
                     "",
                     "  [[inputs.snmp.table]]",
                     '    name = "oti_lldp_local_port"',
-                    "    inherit_tags = true",
                     "    [[inputs.snmp.table.field]]",
                     '      name = "lldp_loc_port_id"',
                     '      oid = "1.0.8802.1.1.2.1.3.7.1.3"',
@@ -1373,7 +1528,6 @@ class EquipmentStore:
                     "",
                     "  [[inputs.snmp.table]]",
                     '    name = "oti_cdp_neighbor"',
-                    "    inherit_tags = true",
                     "    [[inputs.snmp.table.field]]",
                     '      name = "cdp_cache_index"',
                     '      oid = "1.3.6.1.4.1.9.9.23.1.2.1.1.1"',
@@ -1530,6 +1684,9 @@ class EquipmentStore:
         # Escribir archivo de secretos para Telegraf
         if secrets_map:
             self._write_telegraf_secrets(secrets_map)
+        # Los checks sintéticos se generan una sola vez (shard 0) para no duplicar muestras.
+        if total_shards == 1 or shard_index == 0:
+            self._write_synthetic_conf()
 
     def generate_bulk_template(self) -> str:
         """

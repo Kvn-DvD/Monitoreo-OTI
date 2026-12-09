@@ -128,6 +128,8 @@ def test_snmp_inventory_accepts_vendor_oids_and_renders_metrics(portal):
     env_var = f"${{OTI_DEV_{device_id.replace('-', '_')}_COMM}}"
     assert env_var in config, f"Esperaba referencia {env_var} en config"
     assert "snmp-secret" not in config, "No debe haber secretos en texto plano en equipment.conf"
+    # Telegraf 1.40 no acepta inherit_tags booleano: el archivo completo no cargaría.
+    assert "inherit_tags" not in config, "inherit_tags booleano rompe la carga de Telegraf"
     # Verificar archivo de secretos (dentro de data_dir)
     secrets_file = settings.data_dir / "telegraf.secrets.env"
     assert secrets_file.exists(), "Debe existir archivo de secretos telegraf.secrets.env"
