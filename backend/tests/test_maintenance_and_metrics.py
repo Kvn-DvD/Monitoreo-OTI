@@ -1,6 +1,7 @@
 """Acciones A12 y A15: ventanas de mantenimiento y separación de métricas."""
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,6 +10,7 @@ from backend.app import Settings, create_app
 
 PASSWORD = 'Prueba-mantenimiento-2026!'
 FEED_TOKEN = 'maintenance-test-token'
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def _iso(value):
@@ -212,3 +214,23 @@ def test_generated_telegraf_config_has_no_mode_labels(portal):
     assert 'mode = "demo"' not in config
     assert 'mode = "real"' not in config
     assert 'mode =' not in config
+
+
+def test_production_scrape_uses_oti_telegraf_without_mode():
+    content = (ROOT / 'config' / 'v2' / 'prometheus-docker.yml').read_text(encoding='utf-8')
+    assert 'job_name: oti-telegraf' in content
+    assert 'mode=' not in content
+
+
+def test_production_alert_rules_have_no_mode_label():
+    provisioned = json.loads(
+        (ROOT / 'config' / 'v2' / 'grafana' / 'provisioning' / 'alerting' / 'oti.yaml')
+        .read_text(encoding='utf-8')
+    )
+    rules = provisioned['groups'][0]['rules']
+    assert rules
+    for rule in rules:
+        assert 'mode' not in rule['labels'], rule['uid']
+        for query in rule['data']:
+            expression = query.get('model', {}).get('expr', '')
+            assert 'mode=' not in expression, rule['uid']

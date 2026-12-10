@@ -73,7 +73,6 @@
             "description": "Revisa las lecturas recientes del equipo y confirma el estado por un segundo canal."
           },
           "labels": {
-            "mode": "real",
             "severity": "warning",
             "oti_event": "cpu"
           },
@@ -145,7 +144,6 @@
             "description": "Revisa las lecturas recientes del equipo y confirma el estado por un segundo canal."
           },
           "labels": {
-            "mode": "real",
             "severity": "warning",
             "oti_event": "temperature"
           },
@@ -217,7 +215,6 @@
             "description": "Revisa las lecturas recientes del equipo y confirma el estado por un segundo canal."
           },
           "labels": {
-            "mode": "real",
             "severity": "warning",
             "oti_event": "unreachable"
           },
@@ -289,7 +286,6 @@
             "description": "Revisa las lecturas recientes del equipo y confirma el estado por un segundo canal."
           },
           "labels": {
-            "mode": "real",
             "severity": "warning",
             "oti_event": "collection"
           },
@@ -361,7 +357,6 @@
             "description": "La interfaz {{ or $labels.if_name $labels.if_alias $labels.interface }} del equipo {{ $labels.device }} estÃ¡ operativamente caÃ­da (oper_status=down) mientras estÃ¡ administrativamente habilitada (admin_status=up)."
           },
           "labels": {
-            "mode": "real",
             "severity": "critical",
             "oti_event": "link_down"
           },
@@ -433,7 +428,6 @@
             "description": "Una interfaz previamente descubierta en {{ $labels.device }} ha dejado de reportar mÃ©tricas durante 5 minutos. Puede indicar fallo de recolecciÃ³n o eliminaciÃ³n de la interfaz."
           },
           "labels": {
-            "mode": "real",
             "severity": "warning",
             "oti_event": "interface_missing"
           },
