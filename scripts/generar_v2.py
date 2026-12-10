@@ -60,7 +60,11 @@ def build():
     save(base+'alerting/oti.yaml',alerts)
     p=ROOT/'config/v2/telegraf.conf';p.parent.mkdir(parents=True,exist_ok=True)
     if not p.exists():raise RuntimeError('Falta la configuración base de Telegraf.')
-    (ROOT/'config/v2/prometheus-local.yml').write_text((ROOT/'config/prometheus/prometheus.yml').read_text(encoding='utf-8'),encoding='utf-8')
-    (ROOT/'config/v2/prometheus-docker.yml').write_text((ROOT/'config/prometheus/prometheus.yml').read_text(encoding='utf-8').replace('127.0.0.1:9273','telegraf:9273').replace('127.0.0.1:9090','prometheus:9090'),encoding='utf-8')
+    base_prom=(ROOT/'config/prometheus/prometheus.yml').read_text(encoding='utf-8')
+    (ROOT/'config/v2/prometheus-local.yml').write_text(base_prom,encoding='utf-8')
+    docker_prom=base_prom.replace('127.0.0.1:9273','telegraf:9273').replace('127.0.0.1:9090','prometheus:9090')
+    (ROOT/'config/v2/prometheus-docker.yml').write_text(docker_prom,encoding='utf-8')
+    # Perfil HA: Prometheus raspa los dos colectores y cada uno recibe su shard.
+    (ROOT/'config/v2/prometheus-ha.yml').write_text(docker_prom.replace("- targets: ['telegraf:9273']","- targets: ['telegraf:9273', 'telegraf-2:9274']"),encoding='utf-8')
     print('Gráficos integrados y configuración v2 preparados.')
 if __name__=='__main__':build()

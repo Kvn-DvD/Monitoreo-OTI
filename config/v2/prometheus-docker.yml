@@ -4,6 +4,7 @@ global:
   scrape_timeout: 3s
 
 scrape_configs:
+  # Shard 0. En el perfil HA se agrega telegraf-2:9274 (prometheus-ha.yml).
   - job_name: oti-telegraf
     static_configs:
       - targets: ['telegraf:9273']

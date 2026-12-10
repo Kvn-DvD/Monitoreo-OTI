@@ -343,6 +343,7 @@ def configure(args):
     for attr,key in updates.items():
         if getattr(args,attr,None) is not None:values[key]=str(getattr(args,attr)).rstrip('/')
     if getattr(args,'origin',None):values['OTI_COOKIE_SECURE']='true' if args.origin.startswith('https://') else 'false'
+    if getattr(args,'ha',False):values.update(OTI_TELEGRAF_SHARDS='2',OTI_PROMETHEUS_CONFIG='prometheus-ha.yml')
     write_env(ENV,values)
     print('Configuración conservada. Origen público: '+values['OTI_PUBLIC_ORIGIN'])
 
@@ -363,6 +364,10 @@ def main():
         rotate_keys(d);return
     if not ENV.exists():raise RuntimeError('Ejecuta primero preparar.')
     validate({**DEFAULTS,**read_env(ENV)});d.info()
+    if args.ha:
+        # Perfil HA: la app reparte los equipos y Prometheus raspa los dos colectores.
+        values={**DEFAULTS,**read_env(ENV)};values.update(OTI_TELEGRAF_SHARDS='2',OTI_PROMETHEUS_CONFIG='prometheus-ha.yml')
+        write_env(ENV,values)
     if args.action=='respaldo':backup(d, encrypt=args.encrypt);return
     if args.action=='verificar':verify(d);return
     if args.action=='actualizar':

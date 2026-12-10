@@ -1250,6 +1250,23 @@ class EquipmentStore:
             self.regenerate_telegraf()
         return deleted
 
+    @staticmethod
+    def _write_telegraf_config(target, content: str) -> None:
+        """Escribe un archivo de configuración de Telegraf de forma atómica."""
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(prefix="telegraf-", suffix=".conf", dir=target.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if os.name != "nt":
+                os.chmod(temporary, 0o600)
+            os.replace(temporary, target)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+
     def _write_synthetic_conf(self) -> None:
         """Escribe synthetic.conf (HTTP/DNS) junto a equipment.conf (A16)."""
         target = self.data_dir / "telegraf.d" / "synthetic.conf"
@@ -1306,45 +1323,39 @@ class EquipmentStore:
         
         Variables de entorno:
         - OTI_TELEGRAF_SHARDS: número total de shards (default: 1)
-        - OTI_TELEGRAF_SHARD_INDEX: índice de este shard 0-based (default: 0)
-        
+
         El sharding se basa en hash determinístico de device_id para distribución uniforme.
+        Un solo proceso escribe los directorios de todos los shards; cada colector
+        lee solo el suyo mediante OTI_TELEGRAF_CONFIG_DIR.
         """
         # Leer configuración de sharding
         try:
             total_shards = int(os.getenv('OTI_TELEGRAF_SHARDS', '1'))
         except ValueError:
             total_shards = 1
-        try:
-            shard_index = int(os.getenv('OTI_TELEGRAF_SHARD_INDEX', '0'))
-        except ValueError:
-            shard_index = 0
-        
         # Validar rango
-        total_shards = max(1, total_shards)
-        shard_index = max(0, min(shard_index, total_shards - 1))
+        total_shards = max(1, min(total_shards, 4))
         
         with self.db() as con:
             devices = [dict(row) for row in con.execute("SELECT * FROM equipment ORDER BY name")]
         
-        # Filtrar dispositivos según shard
-        if total_shards > 1:
-            import hashlib
-            filtered_devices = []
-            for item in devices:
-                # Hash determinístico del device_id para asignación de shard
-                device_hash = int(hashlib.md5(item['id'].encode()).hexdigest(), 16)
-                assigned_shard = device_hash % total_shards
-                if assigned_shard == shard_index:
-                    filtered_devices.append(item)
-            devices = filtered_devices
-        
-        blocks = []
+        # Un solo proceso de la app escribe la configuración de todos los
+        # colectores: el shard 0 queda en telegraf.d y el shard N en
+        # telegraf-<N+1>.d. Así ningún switch se consulta dos veces.
+        import hashlib
+        buckets: dict[int, list[str]] = {index: [] for index in range(total_shards)}
+
+        def shard_of(item: dict) -> int:
+            if total_shards == 1:
+                return 0
+            return int(hashlib.md5(item['id'].encode()).hexdigest(), 16) % total_shards
+
         secrets_map: dict[str, str] = {}
         vendor_profiles = self._load_vendor_profiles()
         for item in devices:
             if item.get("controller_id"):
                 continue
+            bucket = buckets[shard_of(item)]
             secrets = self.credentials(item["id"])
             tags = {
                 "device_id": item["id"],
@@ -1614,7 +1625,7 @@ class EquipmentStore:
                         f"    name = {self._toml('clients_connected')}",
                         f"    oid = {self._toml(clients_oid)}",
                     ])
-                blocks.append("\n".join(lines))
+                bucket.append("\n".join(lines))
             elif item["protocol"] == "gNMI":
                 item = self._decode_gnmi_fields(item)
                 skip_verify = "true" if item["gnmi_tls_skip_verify"] else "false"
@@ -1653,7 +1664,7 @@ class EquipmentStore:
                         '    subscription_mode = "sample"',
                         f"    sample_interval = {self._toml(sample_interval)}",
                     ])
-                blocks.append("\n".join(lines))
+                bucket.append("\n".join(lines))
             elif item["protocol"] == "RESTCONF API":
                 url = f"https://{item['management_ip']}:{item['monitoring_port']}/restconf/data"
                 pass_var = f"{env_prefix}_PASS"
@@ -1674,28 +1685,18 @@ class EquipmentStore:
                 if secrets.get("password"):
                     secrets_map[pass_var] = secrets["password"]
                 lines.extend(f"    {key} = {self._toml(value)}" for key, value in tags.items())
-                blocks.append("\n".join(lines))
-        target = self.data_dir / "telegraf.d" / "equipment.conf"
-        content = "\n\n".join(blocks) + ("\n" if blocks else "")
-        fd, temporary = tempfile.mkstemp(prefix="equipment-", suffix=".conf", dir=target.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
-                stream.write(content)
-                stream.flush()
-                os.fsync(stream.fileno())
-            if os.name != "nt":
-                os.chmod(temporary, 0o600)
-            os.replace(temporary, target)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+                bucket.append("\n".join(lines))
+        for index in range(total_shards):
+            directory = self.data_dir / ("telegraf.d" if index == 0 else f"telegraf-{index + 1}.d")
+            directory.mkdir(parents=True, exist_ok=True)
+            content = "\n\n".join(buckets[index]) + ("\n" if buckets[index] else "")
+            self._write_telegraf_config(directory / "equipment.conf", content)
 
-        # Escribir archivo de secretos para Telegraf
+        # Escribir archivo de secretos para Telegraf (compartido por los colectores)
         if secrets_map:
             self._write_telegraf_secrets(secrets_map)
         # Los checks sintéticos se generan una sola vez (shard 0) para no duplicar muestras.
-        if total_shards == 1 or shard_index == 0:
-            self._write_synthetic_conf()
+        self._write_synthetic_conf()
 
     def generate_bulk_template(self) -> str:
         """

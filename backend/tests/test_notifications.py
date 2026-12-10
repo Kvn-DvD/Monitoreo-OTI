@@ -147,6 +147,15 @@ def test_smtp_delivery_uses_tls_and_records_errors_without_credentials(portal,mo
     result=c.post('/api/notifications/test',json={'recipient':'oti-demo@example.test'}).json()['delivery']
     assert result['status']=='failed' and 'Clave-local-solo-pruebas' not in json.dumps(result)
 
+def test_local_mode_without_mail_server_is_logged_without_retries(portal):
+    c,service,_=portal;login(c)
+    # Puerto cerrado: no hay buzón local que reciba el aviso.
+    service.local_port=9
+    result=c.post('/api/notifications/test',json={'recipient':'oti-demo@example.test'}).json()['delivery']
+    assert result['status']=='local_logged' and result['attempts']==1
+    assert service.deliver_one() is None
+
+
 def test_failed_network_delivery_retries_and_changed_settings_cancel_pending(portal,monkeypatch):
     c,service,_=portal;login(c)
     def offline(*args,**kwargs):raise ConnectionRefusedError('no disponible')

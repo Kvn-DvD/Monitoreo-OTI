@@ -178,38 +178,12 @@ class TestTelegrafSharding:
             item = store.save_equipment(body, regenerate=False)
             device_ids.append(item["id"])
 
-        # Test sharding con 2 shards
+        # Con 2 shards la app escribe telegraf.d y telegraf-2.d en una sola pasada.
         os.environ['OTI_TELEGRAF_SHARDS'] = '2'
         try:
-            # Shard 0 - usar directorio propio para telegraf.d
-            shard0_data = tmp_path / "data0"
-            shard0_data.mkdir(parents=True)
-            # Copiar BD y claves
-            import shutil
-            shutil.copy2(shared_data / "oti.sqlite3", shard0_data / "oti.sqlite3")
-            shutil.copy2(shared_data / "equipment.key", shard0_data / "equipment.key")
-            (shard0_data / "telegraf.d").mkdir(parents=True)
-            
-            os.environ['OTI_TELEGRAF_SHARD_INDEX'] = '0'
-            store0 = EquipmentStore(shard0_data)
-            store0._ensure_initialized()
-            store0.regenerate_telegraf()
-
-            # Shard 1 - usar directorio propio para telegraf.d
-            shard1_data = tmp_path / "data1"
-            shard1_data.mkdir(parents=True)
-            shutil.copy2(shared_data / "oti.sqlite3", shard1_data / "oti.sqlite3")
-            shutil.copy2(shared_data / "equipment.key", shard1_data / "equipment.key")
-            (shard1_data / "telegraf.d").mkdir(parents=True)
-            
-            os.environ['OTI_TELEGRAF_SHARD_INDEX'] = '1'
-            store1 = EquipmentStore(shard1_data)
-            store1._ensure_initialized()
-            store1.regenerate_telegraf()
-
-            # Leer configuraciones generadas
-            config0 = (shard0_data / "telegraf.d" / "equipment.conf").read_text(encoding="utf-8")
-            config1 = (shard1_data / "telegraf.d" / "equipment.conf").read_text(encoding="utf-8")
+            store.regenerate_telegraf()
+            config0 = (shared_data / "telegraf.d" / "equipment.conf").read_text(encoding="utf-8")
+            config1 = (shared_data / "telegraf-2.d" / "equipment.conf").read_text(encoding="utf-8")
 
             # Verificar que cada device_id aparece en exactamente un shard
             for device_id in device_ids:
@@ -295,18 +269,10 @@ class TestTelegrafSharding:
         try:
             import shutil
             configs = {}
-            for shard_idx in range(3):
-                shard_data = tmp_path / f"data{shard_idx}"
-                shard_data.mkdir(parents=True)
-                shutil.copy2(shared_data / "oti.sqlite3", shard_data / "oti.sqlite3")
-                shutil.copy2(shared_data / "equipment.key", shard_data / "equipment.key")
-                (shard_data / "telegraf.d").mkdir(parents=True)
-                
-                os.environ['OTI_TELEGRAF_SHARD_INDEX'] = str(shard_idx)
-                s = EquipmentStore(shard_data)
-                s._ensure_initialized()
-                s.regenerate_telegraf()
-                configs[shard_idx] = (shard_data / "telegraf.d" / "equipment.conf").read_text(encoding="utf-8")
+            # Una sola pasada escribe los tres directorios de colector.
+            store.regenerate_telegraf()
+            for shard_idx, folder in enumerate(("telegraf.d", "telegraf-2.d", "telegraf-3.d")):
+                configs[shard_idx] = (shared_data / folder / "equipment.conf").read_text(encoding="utf-8")
 
             # Cada device_id debe estar en exactamente un shard
             for device_id in device_ids:
@@ -373,33 +339,9 @@ class TestTelegrafSharding:
 
         os.environ['OTI_TELEGRAF_SHARDS'] = '2'
         try:
-            import shutil
-            # Shard 0
-            shard0_data = tmp_path / "data0"
-            shard0_data.mkdir(parents=True)
-            shutil.copy2(shared_data / "oti.sqlite3", shard0_data / "oti.sqlite3")
-            shutil.copy2(shared_data / "equipment.key", shard0_data / "equipment.key")
-            (shard0_data / "telegraf.d").mkdir(parents=True)
-            
-            os.environ['OTI_TELEGRAF_SHARD_INDEX'] = '0'
-            store0 = EquipmentStore(shard0_data)
-            store0._ensure_initialized()
-            store0.regenerate_telegraf()
-
-            # Shard 1
-            shard1_data = tmp_path / "data1"
-            shard1_data.mkdir(parents=True)
-            shutil.copy2(shared_data / "oti.sqlite3", shard1_data / "oti.sqlite3")
-            shutil.copy2(shared_data / "equipment.key", shard1_data / "equipment.key")
-            (shard1_data / "telegraf.d").mkdir(parents=True)
-            
-            os.environ['OTI_TELEGRAF_SHARD_INDEX'] = '1'
-            store1 = EquipmentStore(shard1_data)
-            store1._ensure_initialized()
-            store1.regenerate_telegraf()
-
-            config0 = (shard0_data / "telegraf.d" / "equipment.conf").read_text(encoding="utf-8")
-            config1 = (shard1_data / "telegraf.d" / "equipment.conf").read_text(encoding="utf-8")
+            store.regenerate_telegraf()
+            config0 = (shared_data / "telegraf.d" / "equipment.conf").read_text(encoding="utf-8")
+            config1 = (shared_data / "telegraf-2.d" / "equipment.conf").read_text(encoding="utf-8")
 
             # El AP gestionado NO debe aparecer en ninguna configuración
             assert f'device_id = "{ap_item["id"]}"' not in config0
@@ -526,10 +468,9 @@ class TestHAProfileServices:
             with open(compose_file, "r") as f:
                 content = f.read()
             
-            # Telegraf principal
+            # La app reparte los equipos entre los colectores.
             assert "OTI_TELEGRAF_SHARDS:" in content
-            assert "OTI_TELEGRAF_SHARD_INDEX:" in content
-            
+
             # Telegraf réplica
             telegraf2_start = content.find("telegraf-2:")
             next_root_service = content.find("\n", telegraf2_start + 1)
@@ -540,10 +481,12 @@ class TestHAProfileServices:
             if next_root_service == -1:
                 next_root_service = len(content)
             telegraf2_section = content[telegraf2_start:next_root_service]
-            assert "OTI_TELEGRAF_SHARDS:" in telegraf2_section
-            assert "OTI_TELEGRAF_SHARD_INDEX:" in telegraf2_section
+            # Cada colector lee solo su directorio de shard.
+            assert "OTI_TELEGRAF_CONFIG_DIR: /var/lib/oti-app-data/telegraf-2.d" in telegraf2_section
             assert "profiles:" in telegraf2_section
             assert "ha" in telegraf2_section
+            main_section = content[content.find("  telegraf:"):telegraf2_start]
+            assert "OTI_TELEGRAF_CONFIG_DIR: /var/lib/oti-app-data/telegraf.d" in main_section
 
 
 if __name__ == "__main__":

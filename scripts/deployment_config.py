@@ -7,6 +7,7 @@ DEFAULTS={
     'OTI_BIND_ADDRESS':'127.0.0.1','OTI_HTTP_PORT':'8080',
     'OTI_PUBLIC_ORIGIN':'http://127.0.0.1:8080','OTI_COOKIE_SECURE':'false',
     'OTI_RETENTION':'7d','OTI_TIMEZONE':'America/Lima',
+    'OTI_TELEGRAF_SHARDS':'1','OTI_PROMETHEUS_CONFIG':'prometheus-docker.yml',
     'OTI_WHATSAPP_PROVIDER':'','OTI_WHATSAPP_API_URL':'','OTI_WHATSAPP_INSTANCE':'',
     'OTI_TWILIO_WHATSAPP_FROM':'','OTI_META_PHONE_NUMBER_ID':'',
     'OTI_META_TEMPLATE_NAME':'','OTI_META_TEMPLATE_LANGUAGE':'es','OTI_META_GRAPH_VERSION':'v22.0',
@@ -32,6 +33,8 @@ def validate(values):
     if values['OTI_COOKIE_SECURE'] not in ('true','false'):raise ValueError('OTI_COOKIE_SECURE debe ser true o false.')
     if (origin.scheme=='https')!=(values['OTI_COOKIE_SECURE']=='true'):raise ValueError('Usa cookie segura con HTTPS y cookie local con HTTP.')
     if not re.fullmatch(r'[1-9][0-9]*(h|d|w|y)',values['OTI_RETENTION']):raise ValueError('Retención inválida; por ejemplo 7d o 30d.')
+    if values.get('OTI_TELEGRAF_SHARDS','1') not in ('1','2'):raise ValueError('OTI_TELEGRAF_SHARDS debe ser 1 o 2.')
+    if values.get('OTI_PROMETHEUS_CONFIG','prometheus-docker.yml') not in ('prometheus-docker.yml','prometheus-ha.yml'):raise ValueError('OTI_PROMETHEUS_CONFIG debe ser prometheus-docker.yml o prometheus-ha.yml.')
     if not re.fullmatch(r'[A-Za-z_]+(/[A-Za-z_+-]+)*',values['OTI_TIMEZONE']):raise ValueError('Zona horaria inválida.')
     return values
 def write_env(path,values):

@@ -357,8 +357,8 @@
           "execErrState": "Error",
           "for": "30s",
           "annotations": {
-            "summary": "Interfaz caÃ­da: {{ $labels.interface }} ({{ $labels.if_name }}) en {{ $labels.device }}",
-            "description": "La interfaz {{ $labels.if_name }} ({{ $labels.if_alias }}) del equipo {{ $labels.device }} estÃ¡ operativamente caÃ­da (oper_status=down) mientras estÃ¡ administrativamente habilitada (admin_status=up)."
+            "summary": "Interfaz caÃ­da: {{ or $labels.if_name $labels.if_alias $labels.interface }} en {{ $labels.device }}",
+            "description": "La interfaz {{ or $labels.if_name $labels.if_alias $labels.interface }} del equipo {{ $labels.device }} estÃ¡ operativamente caÃ­da (oper_status=down) mientras estÃ¡ administrativamente habilitada (admin_status=up)."
           },
           "labels": {
             "mode": "real",

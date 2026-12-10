@@ -108,6 +108,9 @@ class GrafanaNotification(BaseModel):
 
 class NotificationError(ValueError):pass
 
+class LocalMailboxUnavailable(OSError):
+    """No hay buzón SMTP local escuchando; el aviso solo queda en el historial."""
+
 def _utc(value:str)->datetime:
     parsed=datetime.fromisoformat(value.strip().replace('Z','+00:00'))
     if parsed.tzinfo is None:parsed=parsed.replace(tzinfo=timezone.utc)
@@ -743,7 +746,10 @@ class NotificationService:
         msg['Date']=formatdate(localtime=False)
         msg.set_content(job['body'])
         context=ssl.create_default_context()
-        if local:client=smtplib.SMTP(self.local_host,self.local_port,timeout=8)
+        if local:
+            # Modo local sin receptor: no se reintenta contra 127.0.0.1:1026.
+            try:client=smtplib.SMTP(self.local_host,self.local_port,timeout=5)
+            except (OSError,smtplib.SMTPException) as error:raise LocalMailboxUnavailable('buzón local no disponible') from error
         elif smtp['security']=='tls':client=smtplib.SMTP_SSL(smtp['host'],smtp['port'],timeout=8,context=context)
         else:client=smtplib.SMTP(smtp['host'],smtp['port'],timeout=8)
         with client:
@@ -817,6 +823,9 @@ class NotificationService:
                     partial=self._send(config,cipher,job)
                     status='partial' if partial else 'sent'
                     detail='El servidor rechazó algunas direcciones; no se reenvía automáticamente.' if partial else 'Recibido en el buzón local.' if job['mode']=='local' else 'Aceptado por el proveedor WhatsApp.' if job['mode']=='whatsapp' else 'Aceptado por el servidor SMTP. Comprueba la recepción en el buzón del destinatario.'
+                except LocalMailboxUnavailable:
+                    # Sin servidor local configurado no se reintenta: queda registrado.
+                    status='local_logged';detail='Modo local sin servidor de correo: el aviso quedó registrado en este sistema y no se reintentará.'
                 except (OSError,smtplib.SMTPException,ssl.SSLError,InvalidToken,UnicodeError,ValueError,WhatsAppError) as error:
                     logging.getLogger(__name__).warning('Fallo de entrega %s (%s): %s',job['id'],job['mode'],error)
                     # SMTPException también hereda de OSError; distinguir 4xx de 5xx.

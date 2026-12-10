@@ -43,6 +43,8 @@ services:
       OTI_SMTP_USER: ${OTI_SMTP_USER:-}
       OTI_SMTP_PASSWORD: ${OTI_SMTP_PASSWORD:-}
       OTI_SMTP_FROM: ${OTI_SMTP_FROM:-}
+      # Sharding HA: 2 reparte los equipos entre telegraf y telegraf-2.
+      OTI_TELEGRAF_SHARDS: ${OTI_TELEGRAF_SHARDS:-1}
       OTI_WHATSAPP_PROVIDER: ${OTI_WHATSAPP_PROVIDER:-evolution}
       OTI_WHATSAPP_API_URL: ${OTI_WHATSAPP_API_URL:-http://evolution-api:8080}
       OTI_WHATSAPP_API_TOKEN: ${OTI_WHATSAPP_API_TOKEN:-oti-evolution-secret-token}
@@ -98,19 +100,19 @@ services:
     command: ["/bin/sh", "/etc/telegraf/oti-entrypoint.sh"]
     environment:
       OTI_METRICS_LISTEN: :9273
-      OTI_TELEGRAF_SHARDS: ${OTI_TELEGRAF_SHARDS:-1}
-      OTI_TELEGRAF_SHARD_INDEX: ${OTI_TELEGRAF_SHARD_INDEX:-0}
+      OTI_TELEGRAF_CONFIG_DIR: /var/lib/oti-app-data/telegraf.d
     volumes:
       - ./config/v2/telegraf.conf:/etc/telegraf/telegraf.conf:ro
       - ./docker/telegraf/entrypoint.sh:/etc/telegraf/oti-entrypoint.sh:ro
       - app-data:/var/lib/oti-app-data:ro
     networks: [oti-net]
     healthcheck:
-      test: ["CMD", "telegraf", "--test", "--config", "/etc/telegraf/telegraf.conf"]
-      interval: 30s
-      timeout: 10s
+      # Valida el archivo principal y los equipos del shard 0.
+      test: ["CMD", "telegraf", "--test", "--config", "/etc/telegraf/telegraf.conf", "--config-directory", "/var/lib/oti-app-data/telegraf.d"]
+      interval: 60s
+      timeout: 20s
       retries: 3
-      start_period: 20s
+      start_period: 30s
     restart: always
     logging: *bounded-logs
   telegraf-2:
@@ -120,8 +122,8 @@ services:
     command: ["/bin/sh", "/etc/telegraf/oti-entrypoint.sh"]
     environment:
       OTI_METRICS_LISTEN: :9274
-      OTI_TELEGRAF_SHARDS: ${OTI_TELEGRAF_SHARDS:-2}
-      OTI_TELEGRAF_SHARD_INDEX: ${OTI_TELEGRAF_SHARD_INDEX_2:-1}
+      # Recibe solo el shard 1; la app escribe ese directorio.
+      OTI_TELEGRAF_CONFIG_DIR: /var/lib/oti-app-data/telegraf-2.d
     volumes:
       - ./config/v2/telegraf.conf:/etc/telegraf/telegraf.conf:ro
       - ./docker/telegraf/entrypoint.sh:/etc/telegraf/oti-entrypoint.sh:ro
@@ -142,14 +144,14 @@ services:
   prometheus:
     image: prom/prometheus:v3.16.0
     command:
-      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--config.file=/etc/prometheus/${OTI_PROMETHEUS_CONFIG:-prometheus-docker.yml}"
       - "--storage.tsdb.path=/prometheus"
       - "--storage.tsdb.retention.time=${OTI_RETENTION:-30d}"
       - "--storage.tsdb.wal-compression"
       - "--web.enable-lifecycle"
       - "--web.enable-admin-api"
     volumes:
-      - ./config/v2/prometheus-docker.yml:/etc/prometheus/prometheus.yml:ro
+      - ./config/v2:/etc/prometheus:ro
       - prometheus-data:/prometheus
     networks: [oti-net]
     depends_on: [telegraf]
@@ -164,7 +166,7 @@ services:
   prometheus-replica:
     image: prom/prometheus:v3.16.0
     entrypoint: ["/bin/sh", "-c"]
-    command: ["mkdir -p /prometheus-replica && exec prometheus --config.file=/etc/prometheus/prometheus.yml --storage.tsdb.path=/prometheus-replica --storage.tsdb.retention.time=${OTI_RETENTION:-30d} --storage.tsdb.wal-compression --storage.tsdb.no-lockfile --web.enable-lifecycle --web.enable-admin-api"]
+    command: ["mkdir -p /prometheus-replica && exec prometheus --config.file=/etc/prometheus/${OTI_PROMETHEUS_CONFIG:-prometheus-docker.yml} --storage.tsdb.path=/prometheus-replica --storage.tsdb.retention.time=${OTI_RETENTION:-30d} --storage.tsdb.wal-compression --storage.tsdb.no-lockfile --web.enable-lifecycle --web.enable-admin-api"]
     tmpfs:
       - /prometheus-replica:uid=65534,gid=65534,mode=770
     security_opt:
@@ -172,7 +174,7 @@ services:
     cap_add:
       - SYS_ADMIN
     volumes:
-      - ./config/v2/prometheus-docker.yml:/etc/prometheus/prometheus.yml:ro
+      - ./config/v2:/etc/prometheus:ro
     networks: [oti-net]
     depends_on: [telegraf]
     healthcheck:

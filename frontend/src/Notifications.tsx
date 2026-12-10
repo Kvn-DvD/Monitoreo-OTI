@@ -11,7 +11,7 @@ type WaState='CONNECTED'|'SCAN_QR'|'DISCONNECTED';
 type WaStatus={provider:string;configured:boolean;instance:string;state:WaState;phone:string|null;qr:string|null;detail:string|null};
 const eventOptions=[['cpu','CPU elevada'],['temperature','Temperatura alta'],['unreachable','Equipo sin respuesta o lecturas vencidas'],['collection','Problemas en la recolección de métricas']];
 const eventLabels:Record<string,string>=Object.fromEntries(eventOptions);
-const statusNames:Record<string,string>={sent:'Aceptado',partial:'Entrega parcial',failed:'No enviado',queued:'Pendiente',sending:'Enviando',skipped:'Omitido',silenced:'Silenciada'};
+const statusNames:Record<string,string>={sent:'Aceptado',partial:'Entrega parcial',failed:'No enviado',queued:'Pendiente',sending:'Enviando',skipped:'Omitido',silenced:'Silenciada',local_logged:'Registrado local'};
 function formatPhone(phone?:string|null){
  if(!phone)return '';
  if(/^\+51\d{9}$/.test(phone))return `+51 ${phone.slice(3,6)} ${phone.slice(6,9)} ${phone.slice(9)}`;
