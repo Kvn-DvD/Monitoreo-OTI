@@ -55,6 +55,16 @@ jobs:
       - name: Preparar entorno y accesos
         run: |
           python tests/integration/prepare_env.py
+          python - <<'PY'
+          import secrets
+          from pathlib import Path
+
+          # compose.prod.yaml exige esta clave para evolution-api aunque en CI
+          # el proveedor de WhatsApp esté deshabilitado.
+          path = Path('.runtime/v2/docker.env')
+          with path.open('a', encoding='utf-8') as stream:
+              stream.write('OTI_WHATSAPP_API_TOKEN=' + secrets.token_hex(24) + '\n')
+          PY
           test -s .runtime/v2/docker.env
           test -s .runtime/v2/bootstrap.json
       - name: Descargar imágenes base
