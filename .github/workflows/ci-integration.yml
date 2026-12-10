@@ -38,7 +38,7 @@ jobs:
         run: npm run build
 
   e2e-virtual-switch:
-    name: E2E con switch SNMP virtual
+    name: E2E con switches virtuales SNMP y gNMI
     runs-on: ubuntu-latest
     needs: unit-and-build
     env:
@@ -66,8 +66,8 @@ jobs:
         run: >
           docker compose --project-directory . --env-file .runtime/v2/docker.env
           -f compose.prod.yaml -f docker-compose.ci.yaml
-          build --pull --no-cache snmptrapd app virtual-switch-01
-      - name: Levantar stack productivo y switch SNMP virtual
+          build --pull --no-cache snmptrapd app virtual-switch-01 virtual-gnmi-switch-01
+      - name: Levantar stack productivo y switches virtuales SNMP/gNMI
         run: >
           docker compose --project-directory . --env-file .runtime/v2/docker.env
           -f compose.prod.yaml -f docker-compose.ci.yaml
@@ -80,14 +80,16 @@ jobs:
           done
           echo "La aplicación no respondió en /api/ready" >&2
           exit 1
-      - name: Prueba end-to-end (Telegraf -> Prometheus -> Backend -> Alertas)
+      - name: Prueba end-to-end SNMP (Telegraf -> Prometheus -> Backend -> Alertas)
         run: python tests/integration/test_e2e_snmp_pipeline.py --user admin.oti --password "$OTI_E2E_PASSWORD"
+      - name: Prueba end-to-end gNMI (gRPC + OpenConfig -> Telegraf -> Prometheus -> Alertas)
+        run: python tests/integration/test_e2e_gnmi_pipeline.py --user admin.oti --password "$OTI_E2E_PASSWORD" --start-container
       - name: Mostrar logs de diagnóstico si falla
         if: failure()
         run: >
           docker compose --project-directory . --env-file .runtime/v2/docker.env
           -f compose.prod.yaml -f docker-compose.ci.yaml
-          logs --no-color --tail=60 telegraf virtual-switch-01 app
+          logs --no-color --tail=60 telegraf virtual-switch-01 virtual-gnmi-switch-01 app
       - name: Guardar logs del stack
         if: always()
         run: docker compose --project-directory . --env-file .runtime/v2/docker.env -f compose.prod.yaml -f docker-compose.ci.yaml logs --no-color > integration-logs.txt

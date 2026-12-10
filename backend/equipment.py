@@ -27,7 +27,29 @@ DEFAULT_GNMI_PATHS = (
     "openconfig:/system/memory/state",
     "openconfig:/components/component/cpu/utilization/state",
     "openconfig:/interfaces/interface/state",
+    "openconfig:/interfaces/interface/state/counters",
 )
+
+
+def _gnmi_measurement(path: str) -> str:
+    """Medición que emitirá Telegraf; el procesador la unifica al esquema OTI."""
+    value = path.lower()
+    if "/interfaces/interface" in value:
+        return "oti_interface"
+    if "/cpu/utilization" in value:
+        return "oti_device_cpu"
+    if "/temperature" in value:
+        return "oti_device_temperature"
+    if "/memory" in value:
+        return "oti_device_memory"
+    return "oti_device"
+
+
+def _gnmi_subscription_path(path: str) -> str:
+    """Las interfaces necesitan la clave comodín para una muestra por puerto."""
+    if path.startswith("/interfaces/interface/") and "[name=" not in path:
+        return path.replace("/interfaces/interface/", "/interfaces/interface[name=*]/", 1)
+    return path
 
 
 def _parse_gnmi_subscription(raw_path: str) -> tuple[str, str]:
@@ -36,13 +58,6 @@ def _parse_gnmi_subscription(raw_path: str) -> tuple[str, str]:
         origin, path = value.split(":", 1)
         return origin.strip(), path.strip()
     return "openconfig", value
-
-
-def _subscription_name(path: str, index: int) -> str:
-    parts = [part for part in path.strip("/").split("/") if part and not part.startswith("[")]
-    slug = "_".join(parts[-2:] if len(parts) >= 2 else parts)
-    cleaned = "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in slug).strip("_")
-    return cleaned or f"subscription_{index}"
 
 
 class EquipmentInput(BaseModel):
@@ -1636,7 +1651,8 @@ class EquipmentStore:
                     f"  addresses = [{self._toml(f'{item['management_ip']}:{item['monitoring_port']}')}]",
                     f"  username = {self._toml(item['username'])}",
                     f"  password = \"${{{pass_var}}}\"",
-                    "  enable_tls = true",
+                    # Telegraf 1.40 usa tls_enable; enable_tls no existe y rompe el archivo.
+                    "  tls_enable = true",
                     f"  insecure_skip_verify = {skip_verify}",
                     '  encoding = "json_ietf"',
                     '  redial = "10s"',
@@ -1654,13 +1670,13 @@ class EquipmentStore:
                 lines.extend(f"    {key} = {self._toml(value)}" for key, value in tags.items())
                 for index, raw_path in enumerate(item["gnmi_paths"], start=1):
                     origin, sub_path = _parse_gnmi_subscription(raw_path)
-                    sub_name = _subscription_name(sub_path, index)
+                    sub_name = _gnmi_measurement(sub_path)
                     lines.extend([
                         "",
                         "  [[inputs.gnmi.subscription]]",
                         f"    name = {self._toml(sub_name)}",
                         f"    origin = {self._toml(origin)}",
-                        f"    path = {self._toml(sub_path)}",
+                        f"    path = {self._toml(_gnmi_subscription_path(sub_path))}",
                         '    subscription_mode = "sample"',
                         f"    sample_interval = {self._toml(sample_interval)}",
                     ])
@@ -2056,9 +2072,10 @@ class EquipmentStore:
                         pass
 
                 elif item["protocol"] == "gNMI":
-                    # Para gNMI, verificar que llegue alguna métrica de system/memory/cpu
+                    # gNMI/OpenConfig se unifica al esquema OTI en Telegraf: la
+                    # serie real de referencia es uptime (boot-time -> uptime).
                     try:
-                        gnmi_query = f'count by(device_id) (oti_device_gnmi_subscription{{{base_query}}})'
+                        gnmi_query = f'count by(device_id) (oti_device_uptime_centiseconds{{{base_query}}})'
                         r = await http.get(f'{prometheus_url}/api/v1/query', params={'query': gnmi_query}, timeout=timeout_s)
                         r.raise_for_status()
                         data = r.json()

@@ -346,10 +346,18 @@ def test_gnmi_is_default_and_generates_telegraf_subscriptions(portal):
     config = (settings.data_dir / "telegraf.d" / "equipment.conf").read_text(encoding="utf-8")
     assert "[[inputs.gnmi]]" in config
     assert 'addresses = ["10.40.0.10:57400"]' in config
+    # Telegraf 1.40 usa tls_enable; enable_tls invalida todo el archivo.
+    assert "tls_enable = true" in config
+    assert "enable_tls" not in config
     assert "insecure_skip_verify = true" in config
     assert 'sample_interval = "15s"' in config
     assert 'origin = "openconfig"' in config
     assert 'path = "/components/component/cpu/utilization/state"' in config
+    # La medición se unifica con el esquema SNMP que esperan backend y alertas.
+    assert 'name = "oti_device_cpu"' in config
+    assert 'name = "oti_interface"' in config
+    assert 'path = "/interfaces/interface[name=*]/state"' in config
+    assert 'name = "oti_device"' in config
     assert 'origin = "Cisco-IOS-XE-wireless-client-oper"' in config
     assert 'path = "/client-oper-data/common-oper-data"' in config
     # Verificar que usa referencia a variable de entorno para password gNMI

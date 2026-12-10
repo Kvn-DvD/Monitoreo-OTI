@@ -1,6 +1,30 @@
-# Override aislado para la prueba de integración (A20).
+# Override aislado para las pruebas de integración (A20 y gNMI).
 # Se combina con compose.prod.yaml: docker compose -f compose.prod.yaml -f docker-compose.ci.yaml up -d --build
 services:
+  virtual-gnmi-switch-01:
+    build:
+      context: ./tests/integration/virtual-gnmi-switch
+      dockerfile: Dockerfile
+    image: oti-virtual-gnmi:ci
+    container_name: virtual-gnmi-switch-01
+    networks: [oti-net]
+    restart: "no"
+    expose: ["57400", "6030"]
+    ports:
+      - "127.0.0.1:57400:57400"
+      - "127.0.0.1:6030:6030"
+    environment:
+      OTI_GNMI_PORTS: "57400,6030"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket;s=socket.create_connection(('127.0.0.1',57400),2);s.close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    logging:
+      driver: json-file
+      options: {max-size: "5m", max-file: "2"}
+
   virtual-switch-01:
     build:
       context: ./tests/integration/virtual-switch
